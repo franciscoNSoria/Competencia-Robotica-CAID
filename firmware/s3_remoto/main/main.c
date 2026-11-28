@@ -473,7 +473,7 @@ static void tarea_wifi(void *arg)
 		esp_wifi_disconnect();
 		wifi_scan_config_t sc = {0};
 		uint16_t n = 24;
-		wifi_ap_record_t lista[24];
+		static wifi_ap_record_t lista[24];                 /* static: son ~3 KB, en la pila de 4 KB la desbordaban */
 		if (esp_wifi_scan_start(&sc, true) != ESP_OK || esp_wifi_scan_get_ap_records(&n, lista) != ESP_OK) {
 			vTaskDelay(pdMS_TO_TICKS(2000));
 			continue;
@@ -803,12 +803,13 @@ void app_main(void)
 	t_orden_us = esp_timer_get_time();
 	wifi_iniciar();
 
-	xTaskCreate(tarea_control, "control", 4096, NULL, 6, NULL);
-	xTaskCreate(tarea_imu, "imu", 4096, NULL, 5, NULL);
+	/* printf/snprintf con floats gasta varios KB de pila: se deja margen (la S3 tiene RAM de sobra) */
+	xTaskCreate(tarea_control, "control", 6144, NULL, 6, NULL);
+	xTaskCreate(tarea_imu, "imu", 6144, NULL, 5, NULL);
 	xTaskCreate(tarea_sonar, "sonar", 4096, NULL, 4, NULL);
-	xTaskCreate(tarea_wifi, "wifi", 4096, NULL, 3, NULL);
-	xTaskCreate(tarea_udp, "udp", 4096, NULL, 5, NULL);
-	xTaskCreate(tarea_telemetria, "tele", 4096, NULL, 3, NULL);
+	xTaskCreate(tarea_wifi, "wifi", 6144, NULL, 3, NULL);
+	xTaskCreate(tarea_udp, "udp", 8192, NULL, 5, NULL);
+	xTaskCreate(tarea_telemetria, "tele", 8192, NULL, 3, NULL);
 
 	vTaskDelay(pdMS_TO_TICKS(1500));
 	printf("\n%s listo. IMU: %s. h = ayuda.\n", VERSION_FW, imu_ok ? "ok" : "NO RESPONDE (ver cableado SDA=12 SCL=13)");
