@@ -19,8 +19,10 @@ Manejás el robot con el teclado desde el navegador, ves todos los sensores en v
 **Regla de oro:** mientras esté el USB enchufado, la placa **no** puede estar alimentada por la batería (ni por los 5 V del step-down).
 
 1. Sacá la S3 del shield y enchufala a la PC por el USB-C rotulado **UART**.
-2. Mirá en qué puerto quedó: `ls -l /dev/serial/by-id/` (tiene que aparecer un `CP2102`, normalmente `/dev/ttyUSB0`).
-   Si tenés también la placa programadora de la ESP32-CAM (`CH340`), desenchufala para no confundirte.
+2. Mirá en qué puerto quedó: `ls -l /dev/serial/by-id/` y `ls /dev/ttyUSB* /dev/ttyACM*`.
+   La S3 de este robot trae un chip **QinHeng `1a86:55d3`** (CH343) y aparece como **`/dev/ttyACM0`**. Otras placas usan CP2102 o CH340 y aparecen
+   como `/dev/ttyUSB0`. Usá el puerto que te salga, en vez de `/dev/ttyACM0` en el paso 4.
+   Si tenés también la placa programadora de la ESP32-CAM (`CH340`, `1a86:7523`), desenchufala para no confundirte.
 3. Cargá tus redes Wi-Fi (solo 2,4 GHz). El archivo **no se sube a git**:
    ```bash
    cd ~/Competencia-Robotica-CAID/firmware/s3_remoto/main
@@ -33,7 +35,7 @@ Manejás el robot con el teclado desde el navegador, ves todos los sensores en v
    . ~/esp/esp-idf-v5.5/export.sh
    cd ~/Competencia-Robotica-CAID/firmware/s3_remoto
    idf.py build
-   idf.py -p /dev/ttyUSB0 flash monitor
+   idf.py -p /dev/ttyACM0 flash monitor
    ```
    Si dice `Failed to connect`, mantené apretado **BOOT**, apretá **RST** y soltá BOOT.
 5. En el monitor tiene que aparecer `s3_remoto 0.1.0 listo` y, si encuentra tu red, `WIFI conectado a "..." IP x.x.x.x`.
