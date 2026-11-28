@@ -916,7 +916,7 @@ static void callback_cmd_vel(const void *msgin)
 	W[0].objetivo_cmd = W[2].objetivo_cmd = ms_a_flancos(vl);
 	W[1].objetivo_cmd = W[3].objetivo_cmd = ms_a_flancos(vr);
 	ultimo_cmd_ms = (uint32_t)(esp_timer_get_time() / 1000);
-	gpio_set_level(PIN_LED, (vl != 0.0f || vr != 0.0f) ? 1 : 0);
+	LED_SET((vl != 0.0f || vr != 0.0f) ? 1 : 0);
 }
 
 static void callback_robot_cmd(const void *msgin)
@@ -1263,7 +1263,7 @@ void micro_ros_task(void *arg)
 			}
 		}
 		if (!conectado) {
-			gpio_set_level(PIN_LED, (esp_timer_get_time() / 250000) % 2);   /* parpadeo: esperando al agente */
+			LED_SET((esp_timer_get_time() / 250000) % 2);   /* parpadeo: esperando al agente */
 			if (rmw_uros_ping_agent_options(PING_ESPERA_MS, 1, rmw_options) == RMW_RET_OK) {
 				printf("uros: agente visible, creando entidades\n");
 				if (crear_entidades()) {
@@ -1271,7 +1271,7 @@ void micro_ros_task(void *arg)
 					agente_conectado = true;
 					fallos_ping = 0;
 					ultimo_ping_us = esp_timer_get_time();
-					gpio_set_level(PIN_LED, 0);
+					LED_SET(0);
 					printf("uros: conectado. Escucha /cmd_vel, /robot_cmd y /brazo/cmd; publica /wheel_ticks, /wheel_state y "
 					       "/brazo/estado\n");
 				} else {
@@ -1318,9 +1318,11 @@ void app_main(void)
 	}
 	encoders_init();
 
-	gpio_reset_pin(PIN_LED);
-	gpio_set_direction(PIN_LED, GPIO_MODE_OUTPUT);
-	gpio_set_level(PIN_LED, 0);
+	if (PIN_LED != GPIO_NUM_NC) {
+		gpio_reset_pin(PIN_LED);
+		gpio_set_direction(PIN_LED, GPIO_MODE_OUTPUT);
+	}
+	LED_SET(0);
 
 	/* Sonares (GPIO12, el eco izquierdo, tiene que estar en bajo al arrancar) y freno local, apagado hasta que la PC lo active */
 	guardia_init(&guardia);

@@ -4,11 +4,15 @@
  * ESP32-S3 N16R8: evitados a proposito
  *   0, 3, 45, 46   pines de arranque (strapping)      26-32   flash          33-37   PSRAM octal (35-37 seguro; 33 y 34 por prudencia)
  *   19, 20         USB nativo (se dejan libres)       43, 44  UART0 (consola/monitor)        48  LED RGB de la placa
+
+ * OJO con 38 y 48 en la DevKitC-1: segun la version de la placa, uno de los dos lleva el LED RGB de a bordo. No rompe nada, pero el LED
+ * puede titilar con el sonar; si un sonar da lecturas raras, mirar primero eso. Pinout vigente: lamina del 27/11/2026 (hoja de conexiones).
  * Si tu placa rotula distinto, manda la foto de la serigrafia: el unico lugar a tocar es este archivo. */
 #ifndef PLACA_H
 #define PLACA_H
 
 #include "sdkconfig.h"
+#include "driver/gpio.h"
 #include "soc/soc_caps.h"
 
 #if CONFIG_IDF_TARGET_ESP32S3
@@ -25,10 +29,10 @@
 #define PIN_FR_ENC GPIO_NUM_9
 #define PIN_RL_ENC GPIO_NUM_10
 #define PIN_RR_ENC GPIO_NUM_11
-/* Sonares (HC-SR04: el ECHO sale a 5 V si el modulo se alimenta con 5 V; el GPIO de la S3 NO es tolerante: divisor 1k/2k o modulo de 3,3 V) */
-#define PIN_SON_F_TRIG GPIO_NUM_12
-#define PIN_SON_F_ECHO GPIO_NUM_13
-#define PIN_SON_D_TRIG GPIO_NUM_14
+/* Sonares (HC-SR04, VCC a 5 V; cada ECHO con divisor 1k/2k porque el GPIO de la S3 NO tolera 5 V) */
+#define PIN_SON_F_TRIG GPIO_NUM_40
+#define PIN_SON_F_ECHO GPIO_NUM_38
+#define PIN_SON_D_TRIG GPIO_NUM_48
 #define PIN_SON_D_ECHO GPIO_NUM_21
 #define PIN_SON_I_TRIG GPIO_NUM_47
 #define PIN_SON_I_ECHO GPIO_NUM_39
@@ -37,8 +41,11 @@
 #define PIN_SERVO_HOMBRO GPIO_NUM_2
 #define PIN_SERVO_CODO GPIO_NUM_41
 #define PIN_SERVO_PINZA GPIO_NUM_42
-/* LED de estado: la S3 no trae uno comun (el GPIO48 es un RGB direccionable): LED externo con resistencia de 330 ohm a GND */
-#define PIN_LED GPIO_NUM_40
+/* IMU GY-521 (MPU-6050), I2C, direccion 0x68 (AD0 a GND). INT, XDA y XCL sin conectar */
+#define PIN_IMU_SDA GPIO_NUM_12
+#define PIN_IMU_SCL GPIO_NUM_13
+/* LED de estado: NO esta conectado en este robot. GPIO_NUM_NC = sin LED (el firmware funciona igual) */
+#define PIN_LED GPIO_NUM_NC
 /* El LEDC de la S3 solo tiene modo "low speed" (la clasica tambien tiene "high speed") */
 #define PWM_MODE LEDC_LOW_SPEED_MODE
 #else
@@ -67,6 +74,9 @@
 #define PIN_LED GPIO_NUM_2
 #define PWM_MODE LEDC_HIGH_SPEED_MODE
 #endif
+
+/* LED opcional: si PIN_LED es GPIO_NUM_NC, no hace nada */
+#define LED_SET(v) do { if (PIN_LED != GPIO_NUM_NC) gpio_set_level(PIN_LED, (v)); } while (0)
 
 /* Recursos que el firmware necesita: si la placa no los tiene, no compila (mejor que fallar al arrancar) */
 _Static_assert(SOC_PCNT_UNITS_PER_GROUP * SOC_PCNT_GROUPS >= 4, "hacen falta 4 unidades PCNT (una por encoder)");
