@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Control remoto CAID</title>
+<style>
+:root{--bg:#0f1115;--card:#171a21;--line:#262b36;--tx:#e6e8ee;--mut:#8b93a3;--ac:#4cc2ff;--ok:#3ddc84;--bad:#ff6b6b;--warn:#ffc857;--key:#222733}
+@media (prefers-color-scheme:light){:root{--bg:#f3f4f7;--card:#fff;--line:#dcdfe6;--tx:#1b1e25;--mut:#5d6575;--ac:#0b7bd1;--ok:#13a05a;--bad:#d63b3b;--warn:#b7791f;--key:#eef0f4}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.4 system-ui,sans-serif}
+header{display:flex;align-items:center;gap:14px;padding:10px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+header h1{font-size:16px;margin:0;font-weight:600}.dot{width:10px;height:10px;border-radius:50%;background:var(--bad)}.dot.on{background:var(--ok)}
+.pill{font-size:12px;color:var(--mut)}.pill b{color:var(--tx);font-variant-numeric:tabular-nums}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;padding:12px 16px;max-width:1300px;margin:0 auto}
+@media (max-width:900px){main{grid-template-columns:1fr}}
+.col{display:flex;flex-direction:column;gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}
+.card h2{margin:0 0 8px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);font-weight:600}
+.row{display:flex;align-items:center;gap:10px;margin:6px 0}.row>label{min-width:96px;color:var(--mut)}
+.row output{min-width:44px;text-align:right;font-variant-numeric:tabular-nums}
+input[type=range]{flex:1;accent-color:var(--ac)}input[type=text],select{background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:5px 8px;font:inherit}
+input[type=text]{flex:1;min-width:0}
+button{padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--key);color:var(--tx);font:inherit;cursor:pointer}
+button:hover{border-color:var(--ac)}button.pri{background:var(--ac);color:#fff;border-color:var(--ac);font-weight:600}button.bad{background:var(--bad);color:#fff;border-color:var(--bad);font-weight:600}
+button.sm{padding:4px 8px;font-size:12px}
+#cam{width:100%;display:block;border-radius:8px;background:#000;aspect-ratio:4/3;object-fit:contain}
+.keys{display:grid;gap:6px;justify-content:center}
+.pad{grid-template-columns:repeat(3,56px)}.pad .k{height:48px}
+.k{display:flex;flex-direction:column;align-items:center;justify-content:center;background:var(--key);border:1px solid var(--line);border-radius:8px;font-size:13px;user-select:none;touch-action:none;cursor:pointer}
+.k small{color:var(--mut);font-size:10px}.k.on{background:var(--ac);color:#fff;border-color:var(--ac)}.k.on small{color:#fff}
+.k.vacio{visibility:hidden}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.bar{height:10px;background:var(--bg);border-radius:5px;overflow:hidden;position:relative}.bar i{position:absolute;top:0;bottom:0;left:0;background:var(--ac);border-radius:5px}
+.bar.cen i{left:50%;border-radius:0}.bar.cen:after{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--mut)}
+.meas{display:grid;grid-template-columns:70px 1fr 64px;gap:8px;align-items:center;margin:6px 0}.meas span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.big{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums}
+.mut{color:var(--mut)}.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+#log{font:12px/1.4 ui-monospace,monospace;color:var(--mut);max-height:90px;overflow:auto;white-space:pre-wrap}
+.srv{display:grid;grid-template-columns:62px 1fr 48px;gap:8px;align-items:center;margin:5px 0}.srv span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+</style></head><body>
+<header>
+ <span class="dot" id="dot"></span><h1>Control remoto CAID</h1>
+ <span class="pill" id="conn">buscando al robot…</span>
+ <span class="pill">ping <b id="rtt">–</b> ms</span><span class="pill">Wi-Fi <b id="rssi">–</b> dBm</span>
+ <span class="pill">IMU <b id="imuok">–</b></span>
+ <span style="flex:1"></span><button class="bad" id="parar">PARAR (Espacio)</button>
+</header>
+<main>
+ <div class="col">
+  <div class="card"><h2>Cámara</h2>
+   <img id="cam" alt="cámara apagada" hidden>
+   <div class="row"><input type="text" id="camurl" placeholder="http://IP_DE_LA_CAMARA:81/stream"><button id="camver">Ver</button><button id="camoff">Ocultar</button></div>
+   <div class="mut" style="font-size:12px">La cámara entrega el video a un solo cliente a la vez.</div>
+  </div>
+  <div class="card"><h2>Ruedas — flechas del teclado</h2>
+   <div class="two">
+    <div class="keys pad" id="padRuedas">
+     <div class="k vacio"></div><div class="k" data-k="ArrowUp">▲<small>avanzar</small></div><div class="k vacio"></div>
+     <div class="k" data-k="ArrowLeft">◀<small>izq</small></div><div class="k" data-k="ArrowDown">▼<small>atrás</small></div><div class="k" data-k="ArrowRight">▶<small>der</small></div>
+    </div>
+    <div>
+     <div class="row"><label>Potencia</label><input type="range" id="v" min="10" max="100" value="40"><output id="vo">40%</output></div>
+     <div class="row"><label>Giro</label><input type="range" id="g" min="30" max="100" value="70"><output id="go">0.70</output></div>
+     <div class="row"><label>Tope robot</label><input type="range" id="cap" min="10" max="100" value="60"><output id="capo">60%</output></div>
+     <div class="mut" style="font-size:12px">+ / − del teclado numérico cambian la potencia. El tope es un límite que aplica el propio robot.</div>
+    </div>
+   </div>
+   <div class="meas"><span class="mut">enviado</span><div class="bar cen"><i id="bIzq"></i></div><span id="tIzq">–</span></div>
+   <div class="meas"><span class="mut"></span><div class="bar cen"><i id="bDer"></i></div><span id="tDer">–</span></div>
+  </div>
+  <div class="card"><h2>Brazo — teclado numérico</h2>
+   <div class="two">
+    <div class="keys pad" id="padBrazo">
+     <div class="k" data-k="Numpad7">7<small>codo +</small></div><div class="k" data-k="Numpad8">8<small>hombro +</small></div><div class="k" data-k="Numpad9">9<small>pinza +</small></div>
+     <div class="k" data-k="Numpad4">4<small>base −</small></div><div class="k" data-k="Numpad5">5<small>reposo</small></div><div class="k" data-k="Numpad6">6<small>base +</small></div>
+     <div class="k" data-k="Numpad1">1<small>codo −</small></div><div class="k" data-k="Numpad2">2<small>hombro −</small></div><div class="k" data-k="Numpad3">3<small>pinza −</small></div>
+    </div>
+    <div>
+     <div class="srv"><span class="mut">base</span><div class="bar"><i id="sbase"></i></div><span id="tbase">–</span></div>
+     <div class="srv"><span class="mut">hombro</span><div class="bar"><i id="shombro"></i></div><span id="thombro">–</span></div>
+     <div class="srv"><span class="mut">codo</span><div class="bar"><i id="scodo"></i></div><span id="tcodo">–</span></div>
+     <div class="srv"><span class="mut">pinza</span><div class="bar"><i id="spinza"></i></div><span id="tpinza">–</span></div>
+     <div class="row"><label>Velocidad</label><input type="range" id="armdps" min="10" max="150" value="45"><output id="armo">45°/s</output></div>
+    </div>
+   </div>
+   <div class="row"><button class="pri" id="armar">Activar brazo (va a reposo)</button><button id="soltar">Soltar brazo</button><span class="mut" id="armest">brazo suelto</span></div>
+   <div class="mut" style="font-size:12px">Sostené el brazo al activarlo: salta a la pose de reposo. Con NumLock apagado el teclado numérico no manda estos códigos.</div>
+  </div>
+ </div>
+ <div class="col">
+  <div class="card"><h2>Sonares</h2>
+   <div class="meas"><span>frente</span><div class="bar"><i id="bF"></i></div><span id="tF">–</span></div>
+   <div class="meas"><span>derecha</span><div class="bar"><i id="bD"></i></div><span id="tD">–</span></div>
+   <div class="meas"><span>izquierda</span><div class="bar"><i id="bI"></i></div><span id="tI">–</span></div>
+  </div>
+  <div class="card"><h2>IMU (MPU-6050)</h2>
+   <div class="two">
+    <div><div class="mut">rumbo (yaw)</div><div class="big" id="yaw">–</div><div class="mut">velocidad de giro <b id="yr">–</b> °/s</div></div>
+    <div><div class="mut">inclinación (aprox.)</div><div>alabeo <b id="roll">–</b>° · cabeceo <b id="pitch">–</b>°</div><div class="mut">temp <b id="temp">–</b> °C · errores I²C <b id="imuerr">–</b></div></div>
+   </div>
+   <div class="row" style="margin-top:10px"><button id="yaw0">Rumbo = 0</button><button id="cal">Calibrar IMU (robot quieto)</button></div>
+  </div>
+  <div class="card"><h2>Ruedas — encoders</h2>
+   <div id="ruedas"></div>
+   <div class="row"><button class="sm" id="z">Encoders en 0</button><span class="mut" style="font-size:12px">Invertir sentido:</span>
+    <button class="sm" data-pol="fl">FL</button><button class="sm" data-pol="fr">FR</button><button class="sm" data-pol="rl">RL</button><button class="sm" data-pol="rr">RR</button></div>
+  </div>
+  <div class="card"><h2>Grabar prueba</h2>
+   <div class="row"><label>Tipo</label><select id="etq"><option>recta</option><option>giro90</option><option>giro180</option><option>enderezar</option><option>frenado</option><option>libre</option></select>
+    <input type="text" id="nota" placeholder="nota (opcional)"></div>
+   <div class="row"><button class="pri" id="grab">● Grabar</button><button id="marca">Marca</button><button id="buena">★ Guardar como buena</button></div>
+   <div class="mut" id="grabest">sin grabar</div>
+  </div>
+  <div class="card"><h2>Mensajes del robot</h2><div id="log">–</div></div>
+ </div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const post=(u,d)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d||{})}).then(r=>r.json()).catch(()=>({ok:false,error:'sin conexión con el panel'}));
+const cmd=c=>post('/api/cmd',{cmd:c});
+const down=new Set();                 // teclas apretadas (event.code)
+let est=null, angulos={base:95,hombro:60,codo:180,pinza:150}, armado=false, polInv={fl:1,fr:1,rl:1,rr:1};
+const WHEELS=['FL','FR','RL','RR'];
+$('ruedas').innerHTML=WHEELS.map(w=>`<div class="meas"><span>${w}</span><div class="bar cen"><i id="w${w}"></i></div><span id="t${w}">–</span></div>`).join('');
+
+/* ---------- teclado ---------- */
+const JOG={Numpad4:['base',-1],Numpad6:['base',1],Numpad8:['hombro',1],Numpad2:['hombro',-1],Numpad7:['codo',1],Numpad1:['codo',-1],Numpad9:['pinza',1],Numpad3:['pinza',-1]};
+const DRIVE=['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
+function resaltar(){document.querySelectorAll('.k[data-k]').forEach(k=>k.classList.toggle('on',down.has(k.dataset.k)))}
+function escribiendo(){const a=document.activeElement;return a&&(a.tagName==='INPUT'&&a.type==='text'||a.tagName==='SELECT')}
+function pararTodo(){down.clear();resaltar();post('/api/mando',{f:0,t:0,v:+$('v').value,g:+$('g').value/100});cmd('x')}
+addEventListener('keydown',e=>{
+  if(escribiendo())return;
+  if(e.code==='Space'){e.preventDefault();pararTodo();return}
+  if(e.code==='NumpadAdd'||e.code==='NumpadSubtract'){e.preventDefault();const v=Math.max(10,Math.min(100,+$('v').value+(e.code==='NumpadAdd'?5:-5)));$('v').value=v;$('vo').textContent=v+'%';return}
+  if(DRIVE.includes(e.code)||e.code in JOG||e.code==='Numpad5'){e.preventDefault()}
+  if(e.code==='Numpad5'&&!down.has('Numpad5')&&armado)irReposo();
+  if(DRIVE.includes(e.code)||e.code in JOG||e.code==='Numpad5'){down.add(e.code);resaltar()}
+});
+addEventListener('keyup',e=>{down.delete(e.code);resaltar()});
+addEventListener('blur',pararTodo);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)pararTodo()});
+/* teclas en pantalla (mouse o dedo) */
+document.querySelectorAll('.k[data-k]').forEach(k=>{
+  const c=k.dataset.k;
+  k.addEventListener('pointerdown',e=>{e.preventDefault();down.add(c);if(c==='Numpad5'&&armado)irReposo();resaltar()});
+  for(const ev of ['pointerup','pointerleave','pointercancel'])k.addEventListener(ev,()=>{down.delete(c);resaltar()});
+});
+
+/* ---------- mando de ruedas: 20 veces por segundo ---------- */
+setInterval(()=>{
+  if(document.hidden)return;
+  const f=(down.has('ArrowUp')?1:0)-(down.has('ArrowDown')?1:0), t=(down.has('ArrowRight')?1:0)-(down.has('ArrowLeft')?1:0);
+  post('/api/mando',{f,t,v:+$('v').value,g:+$('g').value/100});
+},50);
+
+/* ---------- brazo: los angulos los integra el navegador mientras se aprieta la tecla ---------- */
+let enviado={};
+function irReposo(){for(const n in est.servos){angulos[n]=est.servos[n][2];enviarServo(n,true)}}
+function enviarServo(n,fuerza){if(!armado)return;if(fuerza||Math.abs((enviado[n]??-999)-angulos[n])>=0.4){enviado[n]=angulos[n];post('/api/servo',{nombre:n,grados:angulos[n]})}}
+let tAnt=performance.now();
+setInterval(()=>{
+  const ahora=performance.now(),dt=(ahora-tAnt)/1000;tAnt=ahora;
+  if(!est||!armado)return;
+  const dps=+$('armdps').value;
+  for(const c of down){const j=JOG[c];if(!j)continue;const [n,s]=j,[lo,hi]=est.servos[n];angulos[n]=Math.max(lo,Math.min(hi,angulos[n]+s*dps*dt));enviarServo(n)}
+},30);
+$('armar').onclick=()=>{post('/api/brazo',{accion:'activar'}).then(r=>{if(r.ok){armado=true;for(const n in est.servos)angulos[n]=est.servos[n][2];enviado={};$('armest').textContent='brazo activo'}})};
+$('soltar').onclick=()=>{post('/api/brazo',{accion:'soltar'});armado=false;$('armest').textContent='brazo suelto'};
+
+/* ---------- botones ---------- */
+$('parar').onclick=pararTodo;
+$('yaw0').onclick=()=>cmd('yaw0');$('cal').onclick=()=>{if(confirm('El robot tiene que estar QUIETO unos 2 segundos. ¿Calibrar?'))cmd('cal')};
+$('z').onclick=()=>cmd('z');
+document.querySelectorAll('[data-pol]').forEach(b=>b.onclick=()=>{const w=b.dataset.pol;polInv[w]*=-1;cmd(`pol ${w} ${polInv[w]}`);b.classList.toggle('pri',polInv[w]<0)});
+$('v').oninput=()=>$('vo').textContent=$('v').value+'%';
+$('g').oninput=()=>$('go').textContent=($('g').value/100).toFixed(2);
+$('cap').onchange=()=>{$('capo').textContent=$('cap').value+'%';cmd('cap '+$('cap').value)};
+$('cap').oninput=()=>$('capo').textContent=$('cap').value+'%';
+$('armdps').oninput=()=>$('armo').textContent=$('armdps').value+'°/s';
+$('armdps').onchange=()=>cmd('vel '+$('armdps').value);
+$('camver').onclick=()=>{const u=$('camurl').value.trim();if(!u)return;try{localStorage.setItem('camurl',u)}catch(e){};$('cam').src=u;$('cam').hidden=false};
+$('camoff').onclick=()=>{$('cam').removeAttribute('src');$('cam').hidden=true};
+try{const u=localStorage.getItem('camurl');if(u)$('camurl').value=u}catch(e){}
+$('grab').onclick=()=>{const g=est&&est.grabando.activo;post('/api/grabar',g?{accion:'parar'}:{accion:'iniciar',etiqueta:$('etq').value,nota:$('nota').value})};
+$('marca').onclick=()=>{const t=prompt('Texto de la marca (ej: "empieza el giro")');if(t)post('/api/marca',{texto:t})};
+$('buena').onclick=()=>post('/api/buena').then(r=>{if(!r.ok)alert(r.error)});
+
+/* Sin foco en botones ni sliders: si no, las flechas moverian el slider y Espacio apretaria el boton */
+document.addEventListener('click',e=>{if(e.target.tagName==='BUTTON')e.target.blur()});
+document.addEventListener('change',e=>{if(e.target.type==='range')e.target.blur()});
+document.addEventListener('pointerup',e=>{if(e.target.type==='range')setTimeout(()=>e.target.blur(),0)});
+
+/* ---------- pantalla ---------- */
+const f1=(x,d)=>(x==null||isNaN(x))?'–':(+x).toFixed(d);
+function sonar(id,idt,d){const el=$(id);if(d==null||d<0){el.style.width='0';$(idt).textContent='sin eco';return}
+  el.style.width=Math.min(100,d/1.0*100)+'%';el.style.background=d<0.10?'var(--bad)':d<0.25?'var(--warn)':'var(--ac)';$(idt).textContent=(d*100).toFixed(0)+' cm'}
+function centrada(id,v,max){const el=$(id);const p=Math.max(-1,Math.min(1,v/max))*50;el.style.width=Math.abs(p)+'%';el.style.left=p>=0?'50%':(50+p)+'%'}
+async function tick(){
+  let s;try{s=await (await fetch('/api/estado')).json()}catch(e){$('conn').textContent='el panel no responde';return}
+  est=s;const T=s.T||{},S=s.S||{};
+  $('dot').className='dot'+(s.conectado?' on':'');
+  $('conn').innerHTML=s.conectado?'robot conectado · <b>'+s.ip+'</b>':'buscando al robot…';
+  $('rtt').textContent=s.rtt_ms??'–';$('rssi').textContent=S.rssi!=null?S.rssi:'–';
+  $('imuok').textContent=S.imu_ok==null?'–':(S.imu_ok?'ok':'NO RESPONDE');$('imuok').className=S.imu_ok===0?'bad':'';
+  centrada('bIzq',s.mando.izq,100);centrada('bDer',s.mando.der,100);$('tIzq').textContent='izq '+s.mando.izq;$('tDer').textContent='der '+s.mando.der;
+  sonar('bF','tF',T.son_F);sonar('bD','tD',T.son_D);sonar('bI','tI',T.son_I);
+  $('yaw').textContent=f1(T.yaw,1)+'°';$('yr').textContent=f1(T.yaw_rate,1);$('temp').textContent=f1(T.temp,1);$('imuerr').textContent=T.imu_err??'–';
+  if(T.ax!=null){$('roll').textContent=f1(Math.atan2(T.ay,T.az)*57.2958,1);$('pitch').textContent=f1(Math.atan2(-T.ax,Math.hypot(T.ay,T.az))*57.2958,1)}
+  WHEELS.forEach(w=>{const r=T['r_'+w]||0,p=T['p_'+w]||0;centrada('w'+w,(p<0?-1:1)*r,250);$('t'+w).textContent=f1(r,0)+'/s · '+f1(T['e_'+w],0)});
+  for(const n in s.servos){const[lo,hi]=s.servos[n];const a=armado?angulos[n]:(S['sv_'+n]??s.brazo[n]);$('s'+n).style.width=((a-lo)/(hi-lo)*100)+'%';$('t'+n).textContent=f1(a,0)+'°'}
+  if(!s.conectado)armado=false;
+  $('armest').textContent=armado?'brazo activo':'brazo suelto';
+  const g=s.grabando;$('grab').textContent=g.activo?'■ Parar':'● Grabar';$('grab').className=g.activo?'bad':'pri';
+  $('grabest').innerHTML=g.activo?`<span class="bad">● grabando</span> ${g.archivo} · ${g.filas} filas · ${g.segundos} s`:(s.ultima?`última: ${s.ultima.archivo.split('/').pop()} · ${s.ultima.filas} filas · ${s.ultima.segundos} s ${s.ultima.buena?'<b class="ok">★ buena</b>':''}`:'sin grabar');
+  $('log').textContent=(s.msgs||[]).join('\n')||'–';
+}
+setInterval(tick,100);tick();
+</script></body></html>
