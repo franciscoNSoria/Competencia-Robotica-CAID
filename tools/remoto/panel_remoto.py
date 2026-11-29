@@ -9,7 +9,7 @@ Panel de control remoto del robot: lo maneja por teclado, ve todos los sensores 
 Habla con el firmware firmware/s3_remoto (ESP32-S3) por UDP, puerto 4210, con comandos de texto. No necesita ROS.
   - Flechas: ruedas.   Teclado numerico: 4/6 base, 8/2 hombro, 7/1 codo, 9/3 pinza, 5 pose de reposo.
   - Control individual: un deslizador por rueda (comando "m") y, para cada servo, deslizador + limites min/max/reposo editables.
-    Los limites se guardan en ~/caid/config/brazo_calibracion.json: el mismo archivo y formato que tools/brazo/brazo_sliders.py.
+    Los limites se guardan en ~/caid/config/brazo_calibracion.json: el mismo archivo y formato que la ventana de sliders brazo_sliders.py.
     El firmware no los guarda: este programa se los vuelve a mandar al conectar y si el robot se reinicia.
     Lo mismo con el sentido de cada rueda (~/caid/config/ruedas_calibracion.json).
   - Prueba de arranque: sube el PWM de cada rueda y mide con el encoder desde que % gira y por debajo de cual se detiene.
@@ -49,7 +49,7 @@ SERVOS = {'base': (0, 180, 95), 'hombro': (10, 125, 60), 'codo': (80, 200, 180),
 # Tope absoluto de cada servo (fijo en el firmware): los limites nunca lo pasan. 180 grados = 2500 us; el codo llega a 200.
 TOPES = {'base': 180.0, 'hombro': 180.0, 'codo': 200.0, 'pinza': 180.0}
 ANCHO_MIN = 1.0                                   # un rango de limites tiene que medir al menos 1 grado
-CAL_RUTA = os.path.expanduser('~/caid/config/brazo_calibracion.json')   # el mismo archivo que usa tools/brazo/brazo_sliders.py
+CAL_RUTA = os.path.expanduser('~/caid/config/brazo_calibracion.json')   # el mismo archivo y formato que la ventana brazo_sliders.py
 RUEDAS_RUTA = os.path.expanduser('~/caid/config/ruedas_calibracion.json')   # sentido de cada rueda y resultados de la prueba de arranque
 CAM_RUTA = os.path.expanduser('~/caid/config/camara_ajustes.json')          # ajustes de la ESP32-CAM guardados desde el panel
 CAM_DEFECTO = '192.168.0.50'                                                  # IP fija de la camara (secrets.h de esp32_cam)
@@ -70,7 +70,7 @@ def rango_valido(nombre, lo, hi):
 
 def cargar_cal(ruta):
     """{servo: [min, max, reposo]} con lo guardado. Lo que falte o no sea valido se queda con el valor de arranque.
-    Acepta la clave vieja 'centro' como 'reposo' (la de la version 2 de brazo_sliders.py)."""
+    Acepta la clave vieja 'centro' como 'reposo' (la de la version 2 de la ventana brazo_sliders.py)."""
     cal = {n: [float(x) for x in v] for n, v in SERVOS.items()}
     try:
         with open(ruta) as f:

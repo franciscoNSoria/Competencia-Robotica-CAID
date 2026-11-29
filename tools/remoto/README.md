@@ -14,7 +14,7 @@ Manejás el robot con el teclado desde el navegador, ves todos los sensores en v
 | `tools/remoto/robot_falso.py` | Robot de mentira para probar el panel sin el auto |
 | `tools/remoto/ota.py` | Actualiza el firmware de la S3 por Wi-Fi, sin sacarla del auto |
 | `tools/remoto/test_panel.py` | Prueba automática del panel contra el robot y la cámara falsos |
-| `firmware/banco/robot_4ruedas/placa.h` | Los pines de la placa (una sola fuente de verdad) |
+| `firmware/s3_remoto/main/placa.h` | Los pines de la placa (una sola fuente de verdad) |
 
 ## 1. Flashear la ESP32-S3 (en el banco, FUERA del auto)
 
@@ -85,7 +85,7 @@ En la tarjeta **Brazo**, cada servo tiene una casilla **activo**, un deslizador 
 - Al tildar un servo, salta al ángulo del deslizador: sostené el brazo. Cada servo se activa y se suelta por separado.
 - Los límites los aplica el propio robot (comando `lim`). Nunca pasan el tope de cada servo (180°, el codo 200°) ni quedan con menos de 1° de ancho. Si escribís algo inválido, el panel lo avisa y no cambia nada.
 - El **reposo** lo usan **Activar todos**, **Ir a reposo** y la tecla 5.
-- **Guardar límites** los escribe en `~/caid/config/brazo_calibracion.json`, el mismo archivo y formato de la ventana `tools/brazo/brazo_sliders.py`. El firmware no los recuerda: el panel se los vuelve a mandar al conectar y cada vez que el robot se reinicia. Sin guardar, valen hasta que cierres el panel. Otro archivo: `--calibracion RUTA`.
+- **Guardar límites** los escribe en `~/caid/config/brazo_calibracion.json`, el mismo archivo y formato de la ventana de sliders `brazo_sliders.py` de la rama del brazo. El firmware no los recuerda: el panel se los vuelve a mandar al conectar y cada vez que el robot se reinicia. Sin guardar, valen hasta que cierres el panel. Otro archivo: `--calibracion RUTA`.
 
 ## 5. Primera prueba (con las ruedas en el aire)
 
