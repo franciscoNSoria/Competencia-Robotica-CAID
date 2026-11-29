@@ -18,17 +18,19 @@
  *   pol <rueda> <1|-1> invertir el sentido de una rueda (si "adelante" la hace girar para atras)
  *   cap <pct>          tope de potencia          wd <ms>   perro guardian (0 = apagado)
  *   sv <base|hombro|codo|pinza|all> <grados>   mover un servo (lo activa)      sv <nombre|all> off   soltarlo      sv off  soltar todos
+ *   lim <servo> <min> <max>   cambia los limites de un servo (entre 0 y su tope, con 1 grado de ancho como minimo)
  *   vel <grados/s>     velocidad de los servos
- *   cal                calibrar el IMU (robot QUIETO ~2 s)          yaw0   poner el rumbo en 0
+ *   cal               calibrar el IMU (robot QUIETO ~2 s)          yaw0   poner el rumbo en 0
  *   z                  poner en 0 los contadores de los encoders
  *   tele <hz>          telemetria por Wi-Fi (por defecto 20)        t <hz>   telemetria por USB (por defecto 0)       hdr   columnas
  *
  * TELEMETRIA ("T,..." CSV; "S,..." estado una vez por segundo)
  *   T: ms, e_FL e_FR e_RL e_RR (flancos acumulados CON signo), r_FL..r_RR (flancos/s), p_FL..p_RR (% aplicado),
  *      son_F son_D son_I (m, -1 = sin eco), ax ay az (g), gx gy gz (grados/s, sin sesgo), yaw (grados), yaw_rate (grados/s), temp (C), imu_err
- *   S: ms, rssi (dBm), cap (%), wd (ms), vel_servo, imu_ok, activos (mascara de servos), objetivo base hombro codo pinza (grados)
+ *   S: ms, rssi (dBm), cap (%), wd (ms), vel_servo, imu_ok, activos (mascara de servos), objetivo base hombro codo pinza (grados),
+ *      y los limites vigentes: min_base max_base min_hombro max_hombro min_codo max_codo min_pinza max_pinza (grados)
  *   El encoder tiene un solo canal: el signo sale del sentido en que se mando la rueda por ultima vez. */
-#define VERSION_FW "s3_remoto 0.1.0"
+#define VERSION_FW "s3_remoto 0.2.0"
 #include <math.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -576,9 +578,11 @@ static int linea_S(char *b, size_t n)
 	for (int i = 0; i < N_SERVOS; i++) {
 		mask |= servos[i].activo ? (1 << i) : 0;
 	}
-	return snprintf(b, n, "S,%lld,%d,%.0f,%d,%.0f,%d,%d,%.1f,%.1f,%.1f,%.1f\n", (long long)(esp_timer_get_time() / 1000),
-	                wifi_rssi, cap * 100, wd_ms, vel_servo_dps, imu_ok ? 1 : 0, mask,
-	                servos[0].objetivo_deg, servos[1].objetivo_deg, servos[2].objetivo_deg, servos[3].objetivo_deg);
+	return snprintf(b, n, "S,%lld,%d,%.0f,%d,%.0f,%d,%d,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f\n",
+	                (long long)(esp_timer_get_time() / 1000), wifi_rssi, cap * 100, wd_ms, vel_servo_dps, imu_ok ? 1 : 0, mask,
+	                servos[0].objetivo_deg, servos[1].objetivo_deg, servos[2].objetivo_deg, servos[3].objetivo_deg,
+	                servos[0].min_deg, servos[0].max_deg, servos[1].min_deg, servos[1].max_deg,
+	                servos[2].min_deg, servos[2].max_deg, servos[3].min_deg, servos[3].max_deg);
 }
 
 static void tarea_telemetria(void *arg)
@@ -613,7 +617,7 @@ static void tarea_telemetria(void *arg)
 static void ayuda(bool udp)
 {
 	resp(udp, "Comandos: hola | ping n | h | info | m <fl|fr|rl|rr> <pct> | d <izq> <der> | x | pol <rueda> <1|-1> | cap <pct> | wd <ms>\n");
-	resp(udp, "          sv <base|hombro|codo|pinza|all> <grados|off> | sv off | vel <gr/s> | cal | yaw0 | z | tele <hz> | t <hz> | hdr\n");
+	resp(udp, "          sv <base|hombro|codo|pinza|all> <grados|off> | sv off | lim <servo> <min> <max> | vel <gr/s> | cal | yaw0 | z | tele <hz> | t <hz> | hdr\n");
 }
 
 static void info(bool udp)
@@ -728,6 +732,31 @@ static void comando(char *linea, bool udp)
 					servos[k].meta_deg = servos[k].objetivo_deg;
 				}
 				servos[k].activo = true;
+			}
+		}
+	} else if (!strcmp(c, "lim") && n == 4) {
+		/* Los limites los manda la PC, pero el firmware no confia en ella: siempre entre 0 y el tope de ese servo, y un rango
+		 * de menos de 1 grado (o con un NaN) se rechaza y quedan los anteriores. */
+		int i = buscar_servo(p[1]);
+		if (i < 0) {
+			resp(udp, "ERR servo desconocido: %s\n", p[1]);
+		} else {
+			servo_t *s = &servos[i];
+			float lo = atof(p[2]), hi = atof(p[3]);
+			if (isnan(lo) || isnan(hi) || hi <= lo) {
+				resp(udp, "ERR lim %s: el maximo tiene que ser mayor que el minimo\n", s->nombre);
+			} else {
+				lo = limitar_deg(lo, SERVO_DEG_MIN, s->tope_max_deg);
+				hi = limitar_deg(hi, SERVO_DEG_MIN, s->tope_max_deg);
+				if (hi - lo < SERVO_ANCHO_MIN_DEG) {
+					resp(udp, "ERR lim %s: rango de menos de %.0f grado o fuera de 0..%.0f\n", s->nombre, SERVO_ANCHO_MIN_DEG,
+					     s->tope_max_deg);
+				} else {
+					servo_poner_limites(s, lo, hi);
+					servo_ir_a(s, s->objetivo_deg);              /* si el objetivo quedo afuera, se acota */
+					s->meta_deg = s->objetivo_deg;               /* y el servo va (a su velocidad) al limite nuevo */
+					resp(udp, "OK lim %s %.1f %.1f\n", s->nombre, s->min_deg, s->max_deg);
+				}
 			}
 		}
 	} else if (!strcmp(c, "cal")) {

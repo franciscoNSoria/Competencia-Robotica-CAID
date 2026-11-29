@@ -38,7 +38,7 @@ Manejás el robot con el teclado desde el navegador, ves todos los sensores en v
    idf.py -p /dev/ttyACM0 flash monitor
    ```
    Si dice `Failed to connect`, mantené apretado **BOOT**, apretá **RST** y soltá BOOT.
-5. En el monitor tiene que aparecer `s3_remoto 0.1.0 listo` y, si encuentra tu red, `WIFI conectado a "..." IP x.x.x.x`.
+5. En el monitor tiene que aparecer `s3_remoto 0.2.0 listo` y, si encuentra tu red, `WIFI conectado a "..." IP x.x.x.x`.
    Con el robot desconectado el IMU dirá `NO RESPONDE`: es normal en el banco. Salí del monitor con `Ctrl+]`.
 
 ## 2. Instalar en el auto
@@ -75,6 +75,16 @@ Probar sin el auto: en otra terminal `python3 tools/remoto/robot_falso.py` y el 
 El teclado numérico necesita **NumLock encendido**. El brazo no se mueve hasta apretar **Activar brazo**: salta a la pose de reposo, así que **sostenelo** con la mano.
 Hay un control de velocidad para las ruedas (potencia, giro y tope) y otro para el brazo (°/s).
 
+### Ruedas una por una
+En la tarjeta **Ruedas — control individual**, tildá **Activar** y cada deslizador manda su rueda (de −100 a 100 %, adelante es positivo). Con **Al soltar el deslizador vuelve a 0** funciona como una palanca: soltás y la rueda se frena. **1 s ▲** da un pulso corto al 30 %, que es la forma más cómoda de ver el sentido y el encoder de cada rueda. Mientras está activado, las flechas no mueven las ruedas. El tope de potencia del robot sigue valiendo.
+
+### Servos y límites
+En la tarjeta **Brazo**, cada servo tiene una casilla **activo**, un deslizador y tres casillas: **mín**, **máx** y **reposo**.
+- Al tildar un servo, salta al ángulo del deslizador: sostené el brazo. Cada servo se activa y se suelta por separado.
+- Los límites los aplica el propio robot (comando `lim`). Nunca pasan el tope de cada servo (180°, el codo 200°) ni quedan con menos de 1° de ancho. Si escribís algo inválido, el panel lo avisa y no cambia nada.
+- El **reposo** lo usan **Activar todos**, **Ir a reposo** y la tecla 5.
+- **Guardar límites** los escribe en `~/caid/config/brazo_calibracion.json`, el mismo archivo y formato de la ventana `tools/brazo/brazo_sliders.py`. El firmware no los recuerda: el panel se los vuelve a mandar al conectar y cada vez que el robot se reinicia. Sin guardar, valen hasta que cierres el panel. Otro archivo: `--calibracion RUTA`.
+
 ## 5. Primera prueba (con las ruedas en el aire)
 
 1. Bajá el **Tope robot** a 30 %. Apretá ▲ un instante: **las 4 ruedas deben girar hacia adelante**.
@@ -94,7 +104,7 @@ Hay un control de velocidad para las ruedas (potencia, giro y tope) y otro para 
 ## 7. Grabar las pruebas
 
 Elegí el tipo (recta, giro90, giro180, enderezar, frenado, libre), apretá **Grabar**, hacé la prueba y **Parar**.
-Cada grabación es un CSV con todos los sensores y lo que mandaste, en `~/caid_datos/remoto/` (cambiar con `--datos`).
+Cada grabación es un CSV con todos los sensores y lo que mandaste (`cmd_izq`, `cmd_der` y la orden de cada rueda `cmd_FL`…`cmd_RR`, en %), en `~/caid_datos/remoto/` (cambiar con `--datos`).
 **Marca** pone una anotación en la fila actual (por ejemplo "empieza el giro"). **★ Guardar como buena** copia esa prueba a `~/caid_datos/remoto/buenas/`.
 
 ## Si algo no anda

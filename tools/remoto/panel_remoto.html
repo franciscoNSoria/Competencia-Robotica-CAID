@@ -21,6 +21,7 @@ input[type=text]{flex:1;min-width:0}
 button{padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--key);color:var(--tx);font:inherit;cursor:pointer}
 button:hover{border-color:var(--ac)}button.pri{background:var(--ac);color:#fff;border-color:var(--ac);font-weight:600}button.bad{background:var(--bad);color:#fff;border-color:var(--bad);font-weight:600}
 button.sm{padding:4px 8px;font-size:12px}
+.row>button{flex-shrink:0;white-space:nowrap}
 #cam{width:100%;display:block;border-radius:8px;background:#000;aspect-ratio:4/3;object-fit:contain}
 .keys{display:grid;gap:6px;justify-content:center}
 .pad{grid-template-columns:repeat(3,56px)}.pad .k{height:48px}
@@ -34,7 +35,11 @@ button.sm{padding:4px 8px;font-size:12px}
 .big{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums}
 .mut{color:var(--mut)}.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
 #log{font:12px/1.4 ui-monospace,monospace;color:var(--mut);max-height:90px;overflow:auto;white-space:pre-wrap}
-.srv{display:grid;grid-template-columns:62px 1fr 48px;gap:8px;align-items:center;margin:5px 0}.srv span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.rd{display:grid;grid-template-columns:26px minmax(0,1fr) 44px auto auto 62px;gap:8px;align-items:center;margin:6px 0}.rd output{text-align:right;font-variant-numeric:tabular-nums}.rd span.mut{text-align:right;font-variant-numeric:tabular-nums;font-size:12px}
+.sv{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:8px 0}.sv.on{border-color:var(--ac)}.sv input[type=range]{width:100%;margin:6px 0 2px}
+.svh{display:flex;align-items:center;gap:10px}.svh label{display:flex;align-items:center;gap:6px;min-width:90px;font-weight:600}.svh output{margin-left:auto;font-weight:700;font-variant-numeric:tabular-nums}
+.svl{display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:var(--mut);font-size:12px}
+.svl input[type=number]{width:64px;background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:3px 6px;font:inherit}
 </style></head><body>
 <header>
  <span class="dot" id="dot"></span><h1>Control remoto CAID</h1>
@@ -66,7 +71,13 @@ button.sm{padding:4px 8px;font-size:12px}
    <div class="meas"><span class="mut">enviado</span><div class="bar cen"><i id="bIzq"></i></div><span id="tIzq">–</span></div>
    <div class="meas"><span class="mut"></span><div class="bar cen"><i id="bDer"></i></div><span id="tDer">–</span></div>
   </div>
-  <div class="card"><h2>Brazo — teclado numérico</h2>
+  <div class="card"><h2>Ruedas — control individual</h2>
+   <div class="row"><label style="min-width:0;color:var(--tx)"><input type="checkbox" id="indOn"> Activar (las flechas dejan de mover las ruedas)</label><span style="flex:1"></span><button class="sm" id="indCero">Todas a 0</button></div>
+   <div class="row"><label style="min-width:0;color:var(--tx)"><input type="checkbox" id="indResorte" checked> Al soltar el deslizador vuelve a 0</label></div>
+   <div id="indRows"></div>
+   <div class="mut" style="font-size:12px">Cada deslizador manda esa rueda en % (adelante es positivo). El tope del robot sigue valiendo. «1 s ▲» da un pulso de 1 s al 30 % hacia adelante: sirve para ver el sentido y el encoder de cada rueda. Si la pestaña pierde el foco, todo se frena.</div>
+  </div>
+  <div class="card"><h2>Brazo — servos, límites y teclado numérico</h2>
    <div class="two">
     <div class="keys pad" id="padBrazo">
      <div class="k" data-k="Numpad7">7<small>codo +</small></div><div class="k" data-k="Numpad8">8<small>hombro +</small></div><div class="k" data-k="Numpad9">9<small>pinza +</small></div>
@@ -74,15 +85,14 @@ button.sm{padding:4px 8px;font-size:12px}
      <div class="k" data-k="Numpad1">1<small>codo −</small></div><div class="k" data-k="Numpad2">2<small>hombro −</small></div><div class="k" data-k="Numpad3">3<small>pinza −</small></div>
     </div>
     <div>
-     <div class="srv"><span class="mut">base</span><div class="bar"><i id="sbase"></i></div><span id="tbase">–</span></div>
-     <div class="srv"><span class="mut">hombro</span><div class="bar"><i id="shombro"></i></div><span id="thombro">–</span></div>
-     <div class="srv"><span class="mut">codo</span><div class="bar"><i id="scodo"></i></div><span id="tcodo">–</span></div>
-     <div class="srv"><span class="mut">pinza</span><div class="bar"><i id="spinza"></i></div><span id="tpinza">–</span></div>
      <div class="row"><label>Velocidad</label><input type="range" id="armdps" min="10" max="150" value="45"><output id="armo">45°/s</output></div>
+     <div class="row"><button class="pri" id="armar">Activar todos (a reposo)</button></div>
+     <div class="row"><button id="soltar">Soltar todos</button><button id="reposo">Ir a reposo</button></div>
     </div>
    </div>
-   <div class="row"><button class="pri" id="armar">Activar brazo (va a reposo)</button><button id="soltar">Soltar brazo</button><span class="mut" id="armest">brazo suelto</span></div>
-   <div class="mut" style="font-size:12px">Sostené el brazo al activarlo: salta a la pose de reposo. Con NumLock apagado el teclado numérico no manda estos códigos.</div>
+   <div id="svRows"></div>
+   <div class="row"><button class="pri" id="guardarLim">Guardar límites</button><span class="mut" id="svEstado"></span></div>
+   <div class="mut" style="font-size:12px">Cada servo se activa con su casilla: salta al ángulo del deslizador, así que sostené el brazo. Los límites mín/máx son los que aplica el robot (nunca pasan el tope de cada servo). El reposo lo usan «Activar todos», «Ir a reposo» y la tecla 5. Grados nominales: 500 µs = 0°, 2500 µs = 180°. Con NumLock apagado el teclado numérico no manda estos códigos.</div>
   </div>
  </div>
  <div class="col">
@@ -117,7 +127,9 @@ const $=id=>document.getElementById(id);
 const post=(u,d)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d||{})}).then(r=>r.json()).catch(()=>({ok:false,error:'sin conexión con el panel'}));
 const cmd=c=>post('/api/cmd',{cmd:c});
 const down=new Set();                 // teclas apretadas (event.code)
-let est=null, angulos={base:95,hombro:60,codo:180,pinza:150}, armado=false, polInv={fl:1,fr:1,rl:1,rr:1};
+let est=null, angulos={base:95,hombro:60,codo:180,pinza:150}, iniciado={}, svErr='', polInv={fl:1,fr:1,rl:1,rr:1};
+const SV=['base','hombro','codo','pinza'];
+const activo=n=>!!(est&&est.brazo_on&&est.brazo_on[n]);
 const WHEELS=['FL','FR','RL','RR'];
 $('ruedas').innerHTML=WHEELS.map(w=>`<div class="meas"><span>${w}</span><div class="bar cen"><i id="w${w}"></i></div><span id="t${w}">–</span></div>`).join('');
 
@@ -125,14 +137,14 @@ $('ruedas').innerHTML=WHEELS.map(w=>`<div class="meas"><span>${w}</span><div cla
 const JOG={Numpad4:['base',-1],Numpad6:['base',1],Numpad8:['hombro',1],Numpad2:['hombro',-1],Numpad7:['codo',1],Numpad1:['codo',-1],Numpad9:['pinza',1],Numpad3:['pinza',-1]};
 const DRIVE=['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
 function resaltar(){document.querySelectorAll('.k[data-k]').forEach(k=>k.classList.toggle('on',down.has(k.dataset.k)))}
-function escribiendo(){const a=document.activeElement;return a&&(a.tagName==='INPUT'&&a.type==='text'||a.tagName==='SELECT')}
-function pararTodo(){down.clear();resaltar();post('/api/mando',{f:0,t:0,v:+$('v').value,g:+$('g').value/100});cmd('x')}
+function escribiendo(){const a=document.activeElement;return a&&(a.tagName==='INPUT'&&(a.type==='text'||a.type==='number')||a.tagName==='SELECT')}
+function pararTodo(){down.clear();resaltar();ceroInd();post('/api/mando',{f:0,t:0,v:+$('v').value,g:+$('g').value/100});cmd('x')}
 addEventListener('keydown',e=>{
   if(escribiendo())return;
   if(e.code==='Space'){e.preventDefault();pararTodo();return}
   if(e.code==='NumpadAdd'||e.code==='NumpadSubtract'){e.preventDefault();const v=Math.max(10,Math.min(100,+$('v').value+(e.code==='NumpadAdd'?5:-5)));$('v').value=v;$('vo').textContent=v+'%';return}
   if(DRIVE.includes(e.code)||e.code in JOG||e.code==='Numpad5'){e.preventDefault()}
-  if(e.code==='Numpad5'&&!down.has('Numpad5')&&armado)irReposo();
+  if(e.code==='Numpad5'&&!down.has('Numpad5'))irReposo();
   if(DRIVE.includes(e.code)||e.code in JOG||e.code==='Numpad5'){down.add(e.code);resaltar()}
 });
 addEventListener('keyup',e=>{down.delete(e.code);resaltar()});
@@ -141,30 +153,63 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)pararTodo()
 /* teclas en pantalla (mouse o dedo) */
 document.querySelectorAll('.k[data-k]').forEach(k=>{
   const c=k.dataset.k;
-  k.addEventListener('pointerdown',e=>{e.preventDefault();down.add(c);if(c==='Numpad5'&&armado)irReposo();resaltar()});
+  k.addEventListener('pointerdown',e=>{e.preventDefault();down.add(c);if(c==='Numpad5')irReposo();resaltar()});
   for(const ev of ['pointerup','pointerleave','pointercancel'])k.addEventListener(ev,()=>{down.delete(c);resaltar()});
 });
 
 /* ---------- mando de ruedas: 20 veces por segundo ---------- */
 setInterval(()=>{
   if(document.hidden)return;
+  if($('indOn').checked){post('/api/ruedas',{activo:true,...leerInd()});return}
   const f=(down.has('ArrowUp')?1:0)-(down.has('ArrowDown')?1:0), t=(down.has('ArrowRight')?1:0)-(down.has('ArrowLeft')?1:0);
   post('/api/mando',{f,t,v:+$('v').value,g:+$('g').value/100});
 },50);
 
-/* ---------- brazo: los angulos los integra el navegador mientras se aprieta la tecla ---------- */
+/* ---------- ruedas: control individual (una orden por rueda) ---------- */
+$('indRows').innerHTML=WHEELS.map(w=>`<div class="rd"><span>${w}</span><input type="range" id="ri_${w}" min="-100" max="100" step="1" value="0"><output id="ro_${w}">0%</output><button class="sm" data-r0="${w}">0</button><button class="sm" data-rp="${w}">1 s ▲</button><span class="mut" id="rr_${w}">–</span></div>`).join('');
+function ponerRI(w,v){$('ri_'+w).value=v;$('ro_'+w).textContent=v+'%'}
+function ceroInd(){WHEELS.forEach(w=>ponerRI(w,0))}
+function leerInd(){const o={};WHEELS.forEach(w=>o[w.toLowerCase()]=+$('ri_'+w).value);return o}
+function setInd(on){ceroInd();post('/api/ruedas',{activo:on,...leerInd()})}
+WHEELS.forEach(w=>{const el=$('ri_'+w);el.oninput=()=>$('ro_'+w).textContent=el.value+'%';el.onchange=()=>{if($('indResorte').checked)ponerRI(w,0)}});
+document.querySelectorAll('[data-r0]').forEach(b=>b.onclick=()=>ponerRI(b.dataset.r0,0));
+document.querySelectorAll('[data-rp]').forEach(b=>b.onclick=()=>{
+  if(!$('indOn').checked){$('indOn').checked=true;setInd(true)}
+  const w=b.dataset.rp;ponerRI(w,30);setTimeout(()=>ponerRI(w,0),1000)});
+$('indOn').onchange=()=>setInd($('indOn').checked);
+$('indCero').onclick=ceroInd;
+
+/* ---------- brazo: cada servo se activa por separado; los angulos los integra el navegador mientras se aprieta la tecla ---------- */
+const usTxt=g=>Math.round(500+g*2000/180);
+$('svRows').innerHTML=SV.map(n=>`<div class="sv" id="sv_${n}">
+ <div class="svh"><label><input type="checkbox" data-on="${n}"> ${n}</label><span class="mut" id="svva_${n}">suelto</span><output id="svo_${n}">–</output></div>
+ <input type="range" id="svr_${n}" min="0" max="180" step="1" value="90">
+ <div class="svl">mín <input type="number" id="svmin_${n}" step="1"> máx <input type="number" id="svmax_${n}" step="1"> reposo <input type="number" id="svrep_${n}" step="1"> <span id="svus_${n}"></span></div>
+</div>`).join('');
 let enviado={};
-function irReposo(){for(const n in est.servos){angulos[n]=est.servos[n][2];enviarServo(n,true)}}
-function enviarServo(n,fuerza){if(!armado)return;if(fuerza||Math.abs((enviado[n]??-999)-angulos[n])>=0.4){enviado[n]=angulos[n];post('/api/servo',{nombre:n,grados:angulos[n]})}}
+function irReposo(){if(!est)return;for(const n of SV){if(!activo(n))continue;angulos[n]=est.servos[n][2];enviarServo(n,true)}}
+function enviarServo(n,fuerza){if(!activo(n))return;if(fuerza||Math.abs((enviado[n]??-999)-angulos[n])>=0.4){enviado[n]=angulos[n];post('/api/servo',{nombre:n,grados:angulos[n]})}}
+function aplicarLimites(n){
+  const v=k=>parseFloat($('sv'+k+'_'+n).value),lo=v('min'),hi=v('max'),rep=v('rep');
+  if([lo,hi,rep].some(isNaN)){svErr=n+': escribí un número en mín, máx y reposo';return}
+  post('/api/limites',{nombre:n,min:lo,max:hi,reposo:rep}).then(r=>{svErr=r.ok?'':(r.error||'no se pudo cambiar el límite')})}
+SV.forEach(n=>{
+  $('svr_'+n).oninput=e=>{angulos[n]=+e.target.value;$('svo_'+n).textContent=Math.round(angulos[n])+'°';enviarServo(n)};
+  document.querySelector(`[data-on="${n}"]`).onchange=e=>{
+    if(e.target.checked){enviado={};post('/api/servo',{nombre:n,grados:angulos[n]})}else post('/api/servo',{nombre:n,off:true})};
+  for(const k of ['min','max','rep']){const el=$('sv'+k+'_'+n);el.onchange=()=>aplicarLimites(n);el.onkeydown=e=>{if(e.key==='Enter')el.blur()}}
+});
 let tAnt=performance.now();
 setInterval(()=>{
   const ahora=performance.now(),dt=(ahora-tAnt)/1000;tAnt=ahora;
-  if(!est||!armado)return;
+  if(!est)return;
   const dps=+$('armdps').value;
-  for(const c of down){const j=JOG[c];if(!j)continue;const [n,s]=j,[lo,hi]=est.servos[n];angulos[n]=Math.max(lo,Math.min(hi,angulos[n]+s*dps*dt));enviarServo(n)}
+  for(const c of down){const j=JOG[c];if(!j)continue;const [n,s]=j;if(!activo(n))continue;const [lo,hi]=est.servos[n];angulos[n]=Math.max(lo,Math.min(hi,angulos[n]+s*dps*dt));enviarServo(n)}
 },30);
-$('armar').onclick=()=>{post('/api/brazo',{accion:'activar'}).then(r=>{if(r.ok){armado=true;for(const n in est.servos)angulos[n]=est.servos[n][2];enviado={};$('armest').textContent='brazo activo'}})};
-$('soltar').onclick=()=>{post('/api/brazo',{accion:'soltar'});armado=false;$('armest').textContent='brazo suelto'};
+$('armar').onclick=()=>{post('/api/brazo',{accion:'activar'}).then(r=>{if(r.ok){enviado={};for(const n of SV)angulos[n]=est.servos[n][2]}})};
+$('soltar').onclick=()=>post('/api/brazo',{accion:'soltar'});
+$('reposo').onclick=irReposo;
+$('guardarLim').onclick=()=>post('/api/guardar_limites').then(r=>{svErr=r.ok?'':'No se pudo guardar: '+r.error});
 
 /* ---------- botones ---------- */
 $('parar').onclick=pararTodo;
@@ -186,7 +231,7 @@ $('buena').onclick=()=>post('/api/buena').then(r=>{if(!r.ok)alert(r.error)});
 
 /* Sin foco en botones ni sliders: si no, las flechas moverian el slider y Espacio apretaria el boton */
 document.addEventListener('click',e=>{if(e.target.tagName==='BUTTON')e.target.blur()});
-document.addEventListener('change',e=>{if(e.target.type==='range')e.target.blur()});
+document.addEventListener('change',e=>{if(e.target.type==='range'||e.target.type==='checkbox'||e.target.type==='number')e.target.blur()});
 document.addEventListener('pointerup',e=>{if(e.target.type==='range')setTimeout(()=>e.target.blur(),0)});
 
 /* ---------- pantalla ---------- */
@@ -205,10 +250,23 @@ async function tick(){
   sonar('bF','tF',T.son_F);sonar('bD','tD',T.son_D);sonar('bI','tI',T.son_I);
   $('yaw').textContent=f1(T.yaw,1)+'°';$('yr').textContent=f1(T.yaw_rate,1);$('temp').textContent=f1(T.temp,1);$('imuerr').textContent=T.imu_err??'–';
   if(T.ax!=null){$('roll').textContent=f1(Math.atan2(T.ay,T.az)*57.2958,1);$('pitch').textContent=f1(Math.atan2(-T.ax,Math.hypot(T.ay,T.az))*57.2958,1)}
-  WHEELS.forEach(w=>{const r=T['r_'+w]||0,p=T['p_'+w]||0;centrada('w'+w,(p<0?-1:1)*r,250);$('t'+w).textContent=f1(r,0)+'/s · '+f1(T['e_'+w],0)});
-  for(const n in s.servos){const[lo,hi]=s.servos[n];const a=armado?angulos[n]:(S['sv_'+n]??s.brazo[n]);$('s'+n).style.width=((a-lo)/(hi-lo)*100)+'%';$('t'+n).textContent=f1(a,0)+'°'}
-  if(!s.conectado)armado=false;
-  $('armest').textContent=armado?'brazo activo':'brazo suelto';
+  WHEELS.forEach(w=>{const r=T['r_'+w]||0,p=T['p_'+w]||0;centrada('w'+w,(p<0?-1:1)*r,250);$('t'+w).textContent=f1(r,0)+'/s · '+f1(T['e_'+w],0);$('rr_'+w).textContent=f1(r,0)+'/s'});
+  for(const n of SV){
+    const [lo,hi,rep]=s.servos[n],act=!!s.brazo_on[n],el=$('svr_'+n);
+    if(!(n in iniciado)){angulos[n]=s.brazo[n];iniciado[n]=true}
+    const prev=angulos[n];angulos[n]=Math.max(lo,Math.min(hi,angulos[n]));
+    if(act&&prev!==angulos[n])enviarServo(n,true);                     // el limite nuevo dejo el angulo afuera
+    if(el.min!=lo)el.min=lo;if(el.max!=hi)el.max=hi;
+    if(document.activeElement!==el)el.value=angulos[n];
+    $('svo_'+n).textContent=Math.round(angulos[n])+'°';
+    const cb=document.querySelector(`[data-on="${n}"]`);if(document.activeElement!==cb)cb.checked=act;
+    $('sv_'+n).classList.toggle('on',act);
+    $('svva_'+n).textContent=act?('objetivo en el robot '+f1(S['sv_'+n],0)+'°'):'suelto';
+    for(const [k,val] of [['min',lo],['max',hi],['rep',rep]]){const inp=$('sv'+k+'_'+n);if(document.activeElement!==inp)inp.value=val}
+    const lr=s.lim_robot[n],sync=lr[0]==null||(Math.abs(lr[0]-lo)<0.06&&Math.abs(lr[1]-hi)<0.06);
+    $('svus_'+n).innerHTML=usTxt(lo)+'–'+usTxt(hi)+' µs'+(sync?'':' <span class="warn">⚠ el robot todavía no confirmó estos límites</span>');
+  }
+  const c=s.cal;$('svEstado').innerHTML=svErr?'<span class="bad">'+svErr+'</span>':(c.sin_guardar?'<span class="warn">límites cambiados, sin guardar</span>':(c.msg||'límites guardados en '+c.ruta));
   const g=s.grabando;$('grab').textContent=g.activo?'■ Parar':'● Grabar';$('grab').className=g.activo?'bad':'pri';
   $('grabest').innerHTML=g.activo?`<span class="bad">● grabando</span> ${g.archivo} · ${g.filas} filas · ${g.segundos} s`:(s.ultima?`última: ${s.ultima.archivo.split('/').pop()} · ${s.ultima.filas} filas · ${s.ultima.segundos} s ${s.ultima.buena?'<b class="ok">★ buena</b>':''}`:'sin grabar');
   $('log').textContent=(s.msgs||[]).join('\n')||'–';

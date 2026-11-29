@@ -16,6 +16,7 @@ import time
 
 PUERTO = 4210
 SERVOS = {'base': [0, 180, 95], 'hombro': [10, 125, 60], 'codo': [80, 200, 180], 'pinza': [100, 180, 150]}
+TOPES = {'base': 180.0, 'hombro': 180.0, 'codo': 200.0, 'pinza': 180.0}
 
 
 class Falso:
@@ -35,6 +36,7 @@ class Falso:
         self.x = 0.0
         self.act = {n: False for n in SERVOS}
         self.ang = {n: float(v[2]) for n, v in SERVOS.items()}
+        self.lim = {n: [float(v[0]), float(v[1])] for n, v in SERVOS.items()}      # limites vigentes (los cambia "lim")
         self.t0 = time.time()
 
     def resp(self, txt, de=None):
@@ -57,6 +59,10 @@ class Falso:
                 izq, der = (max(-lim, min(lim, float(v))) for v in p[1:3])
                 self.obj = [izq, der, izq, der]
                 self.t_orden = time.time()
+            elif c == 'm':
+                i = 'fl fr rl rr'.split().index(p[1].lower())
+                self.obj[i] = max(-self.cap, min(self.cap, float(p[2])))
+                self.t_orden = time.time()
             elif c == 'x':
                 self.obj = [0.0] * 4
                 self.p = [0.0] * 4
@@ -75,9 +81,21 @@ class Falso:
                     if p[2] == 'off':
                         self.act[p[1]] = False
                     else:
-                        lo, hi, _ = SERVOS[p[1]]
+                        lo, hi = self.lim[p[1]]
                         self.ang[p[1]] = max(lo, min(hi, float(p[2])))
                         self.act[p[1]] = True
+            elif c == 'lim':
+                n, lo, hi = p[1], float(p[2]), float(p[3])
+                if n not in SERVOS:
+                    self.resp(f'ERR servo desconocido: {n}\n')
+                else:
+                    lo, hi = max(0.0, min(TOPES[n], lo)), max(0.0, min(TOPES[n], hi))
+                    if hi - lo < 1.0:
+                        self.resp(f'ERR lim {n}: rango de menos de 1 grado o fuera de 0..{TOPES[n]:.0f}\n')
+                    else:
+                        self.lim[n] = [lo, hi]
+                        self.ang[n] = max(lo, min(hi, self.ang[n]))
+                        self.resp(f'OK lim {n} {lo:.1f} {hi:.1f}\n')
             elif c == 'yaw0':
                 self.yaw = 0.0
             elif c == 'z':
@@ -118,7 +136,8 @@ class Falso:
     def S(self):
         mask = sum((1 << i) for i, n in enumerate(SERVOS) if self.act[n])
         return (f'S,{int((time.time() - self.t0) * 1000)},-55,{self.cap:.0f},{self.wd},{self.vel:.0f},1,{mask},' +
-                ','.join(f'{self.ang[n]:.1f}' for n in SERVOS) + '\n')
+                ','.join(f'{self.ang[n]:.1f}' for n in SERVOS) + ',' +
+                ','.join(f'{v:.1f}' for n in SERVOS for v in self.lim[n]) + '\n')
 
     def run(self):
         print(f'Robot falso escuchando en UDP {PUERTO}')
