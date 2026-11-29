@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Control remoto CAID</title>
+<style>
+:root{--bg:#0f1115;--card:#171a21;--line:#262b36;--tx:#e6e8ee;--mut:#8b93a3;--ac:#4cc2ff;--ok:#3ddc84;--bad:#ff6b6b;--warn:#ffc857;--key:#222733}
+@media (prefers-color-scheme:light){:root{--bg:#f3f4f7;--card:#fff;--line:#dcdfe6;--tx:#1b1e25;--mut:#5d6575;--ac:#0b7bd1;--ok:#13a05a;--bad:#d63b3b;--warn:#b7791f;--key:#eef0f4}}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.4 system-ui,sans-serif}
+header{display:flex;align-items:center;gap:14px;padding:10px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+header h1{font-size:16px;margin:0;font-weight:600}.dot{width:10px;height:10px;border-radius:50%;background:var(--bad)}.dot.on{background:var(--ok)}
+.pill{font-size:12px;color:var(--mut)}.pill b{color:var(--tx);font-variant-numeric:tabular-nums}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;padding:12px 16px;max-width:1300px;margin:0 auto}
+@media (max-width:900px){main{grid-template-columns:1fr}}
+.col{display:flex;flex-direction:column;gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}
+.card h2{margin:0 0 8px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);font-weight:600}
+.row{display:flex;align-items:center;gap:10px;margin:6px 0}.row>label{min-width:96px;color:var(--mut)}
+.row output{min-width:44px;text-align:right;font-variant-numeric:tabular-nums}
+input[type=range]{flex:1;accent-color:var(--ac)}input[type=text],select{background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:5px 8px;font:inherit}
+input[type=text]{flex:1;min-width:0}
+button{padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--key);color:var(--tx);font:inherit;cursor:pointer}
+button:hover{border-color:var(--ac)}button.pri{background:var(--ac);color:#fff;border-color:var(--ac);font-weight:600}button.bad{background:var(--bad);color:#fff;border-color:var(--bad);font-weight:600}
+button.sm{padding:4px 8px;font-size:12px}
+.row>button{flex-shrink:0;white-space:nowrap}
+#cam{width:100%;display:block;border-radius:8px;background:#000;aspect-ratio:4/3;object-fit:contain}
+.keys{display:grid;gap:6px;justify-content:center}
+.pad{grid-template-columns:repeat(3,56px)}.pad .k{height:48px}
+.k{display:flex;flex-direction:column;align-items:center;justify-content:center;background:var(--key);border:1px solid var(--line);border-radius:8px;font-size:13px;user-select:none;touch-action:none;cursor:pointer}
+.k small{color:var(--mut);font-size:10px}.k.on{background:var(--ac);color:#fff;border-color:var(--ac)}.k.on small{color:#fff}
+.k.vacio{visibility:hidden}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.bar{height:10px;background:var(--bg);border-radius:5px;overflow:hidden;position:relative}.bar i{position:absolute;top:0;bottom:0;left:0;background:var(--ac);border-radius:5px}
+.bar.cen i{left:50%;border-radius:0}.bar.cen:after{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--mut)}
+.meas{display:grid;grid-template-columns:70px 1fr 104px;gap:8px;align-items:center;margin:6px 0}.meas span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.big{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums}
+.mut{color:var(--mut)}.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+#log{font:12px/1.4 ui-monospace,monospace;color:var(--mut);max-height:90px;overflow:auto;white-space:pre-wrap}
+.rd{display:grid;grid-template-columns:26px minmax(0,1fr) 44px auto auto 62px;gap:8px;align-items:center;margin:6px 0}.rd output{text-align:right;font-variant-numeric:tabular-nums}.rd span.mut{text-align:right;font-variant-numeric:tabular-nums;font-size:12px}
+.sv{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:8px 0}.sv.on{border-color:var(--ac)}.sv input[type=range]{width:100%;margin:6px 0 2px}
+.svh{display:flex;align-items:center;gap:10px}.svh label{display:flex;align-items:center;gap:6px;min-width:90px;font-weight:600}.svh output{margin-left:auto;font-weight:700;font-variant-numeric:tabular-nums}
+.svl{display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:var(--mut);font-size:12px}
+.svl input[type=number],.row input[type=number]{width:64px;background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:3px 6px;font:inherit}
+.tbl{width:100%;border-collapse:collapse;margin:6px 0;font-variant-numeric:tabular-nums}.tbl th,.tbl td{text-align:left;padding:3px 8px;border-bottom:1px solid var(--line)}.tbl th{color:var(--mut);font-weight:600;font-size:12px}
+#paGraf{width:100%;height:auto;display:block;margin-top:6px}
+.asis{border:1px solid var(--ac);border-radius:8px;padding:10px;margin:8px 0}
+hr{border:0;border-top:1px solid var(--line);margin:10px 0}
+select.sm{padding:3px 6px}
+</style></head><body>
+<header>
+ <span class="dot" id="dot"></span><h1>Control remoto CAID</h1>
+ <span class="pill" id="conn">buscando al robot…</span>
+ <span class="pill">ping <b id="rtt">–</b> ms</span><span class="pill">Wi-Fi <b id="rssi">–</b> dBm</span>
+ <span class="pill">IMU <b id="imuok">–</b></span>
+ <span style="flex:1"></span><button class="bad" id="parar">PARAR (Espacio)</button>
+</header>
+<main>
+ <div class="col">
+  <div class="card"><h2>Cámara</h2>
+   <img id="cam" alt="cámara apagada" hidden>
+   <div class="row"><input type="text" id="camurl" placeholder="http://IP_DE_LA_CAMARA:81/stream"><button id="camver">Ver</button><button id="camoff">Ocultar</button></div>
+   <div class="mut" style="font-size:12px">La cámara entrega el video a un solo cliente a la vez.</div>
+   <div style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px">
+    <div class="row"><b>Ajustes de la cámara</b><span class="mut" id="camEst" style="font-size:12px">–</span></div>
+    <div class="row"><label style="min-width:0;color:var(--tx)"><input type="checkbox" id="c_hmirror"> Espejar (izquierda ↔ derecha)</label><label style="min-width:0;color:var(--tx)"><input type="checkbox" id="c_vflip"> Voltear (arriba ↔ abajo)</label></div>
+    <div id="camSliders"></div>
+    <div class="row"><label>Resolución</label><select id="c_framesize"></select></div>
+    <div class="row"><button class="pri" id="camGuardar">Guardar configuración</button><span class="mut" id="camMsg" style="font-size:12px"></span></div>
+    <div class="mut" style="font-size:12px">Los cambios se ven al instante en el video. «Guardar» los deja en un archivo y el panel se los vuelve a mandar a la cámara cada vez que ella se reinicia.</div>
+   </div>
+  </div>
+  <div class="card"><h2>Ruedas — flechas del teclado</h2>
+   <div class="two">
+    <div class="keys pad" id="padRuedas">
+     <div class="k vacio"></div><div class="k" data-k="ArrowUp">▲<small>avanzar</small></div><div class="k vacio"></div>
+     <div class="k" data-k="ArrowLeft">◀<small>izq</small></div><div class="k" data-k="ArrowDown">▼<small>atrás</small></div><div class="k" data-k="ArrowRight">▶<small>der</small></div>
+    </div>
+    <div>
+     <div class="row"><label>Potencia</label><input type="range" id="v" min="10" max="100" value="40"><output id="vo">40%</output></div>
+     <div class="row"><label>Giro</label><input type="range" id="g" min="30" max="100" value="70"><output id="go">0.70</output></div>
+     <div class="row"><label>Tope robot</label><input type="range" id="cap" min="10" max="100" value="60"><output id="capo">60%</output></div>
+     <div class="mut" style="font-size:12px">+ / − del teclado numérico cambian la potencia. El tope es un límite que aplica el propio robot.</div>
+    </div>
+   </div>
+   <div class="meas"><span class="mut">enviado</span><div class="bar cen"><i id="bIzq"></i></div><span id="tIzq">–</span></div>
+   <div class="meas"><span class="mut"></span><div class="bar cen"><i id="bDer"></i></div><span id="tDer">–</span></div>
+  </div>
+  <div class="card"><h2>Ruedas — control individual</h2>
+   <div class="row"><label style="min-width:0;color:var(--tx)"><input type="checkbox" id="indOn"> Activar (las flechas dejan de mover las ruedas)</label><span style="flex:1"></span><button class="sm" id="indCero">Todas a 0</button></div>
+   <div class="row"><label style="min-width:0;color:var(--tx)"><input type="checkbox" id="indResorte" checked> Al soltar el deslizador vuelve a 0</label><span style="flex:1"></span><label style="min-width:0">Pulso</label><input type="number" id="indPulso" value="40" min="10" max="100" step="5"><span class="mut">%</span></div>
+   <div id="indRows"></div>
+   <div class="mut" style="font-size:12px">Cada deslizador manda esa rueda en % (adelante es positivo). El tope del robot sigue valiendo. «1 s ▲» da un pulso de 1 s hacia adelante con la potencia de «Pulso»: sirve para ver el sentido y el encoder de cada rueda. Si la pestaña pierde el foco, todo se frena.</div>
+  </div>
+  <div class="card"><h2>Ruedas — sentido y arranque</h2>
+   <div class="row"><button class="pri" id="asisBtn">Asistente de sentido</button><span class="mut" style="font-size:12px">pulsa cada rueda 1 s y vos decís si giró hacia adelante</span></div>
+   <div class="asis" id="asis" hidden>
+    <div id="asisTxt"></div>
+    <div class="row" id="asisBtns" hidden><button class="pri" id="asisOk">✓ Giró hacia adelante</button><button id="asisInv">Giró hacia atrás → invertir</button><button id="asisRep">Repetir</button><button id="asisFin">Salir</button></div>
+   </div>
+   <div class="mut" style="font-size:12px">«Adelante» = el borde de arriba de la rueda se mueve hacia el frente del auto. Las 4 tienen que ir adelante con las flechas ▲ y atrás con ▼. El sentido de cada rueda también se cambia con los botones «Invertir sentido» de más abajo.</div>
+   <hr>
+   <div class="row"><b>Prueba de arranque</b></div>
+   <div class="mut" style="font-size:12px">Sube el PWM de una rueda de a poco y, con el encoder, mide desde qué % empieza a girar y por debajo de cuál se detiene. Sube el tope del robot a 100 % mientras dura. <b>Solo con las ruedas en el aire.</b></div>
+   <div class="row"><label>Ruedas</label><select id="paRueda"><option value="todas">las 4 (una por una)</option><option>FL</option><option>FR</option><option>RL</option><option>RR</option></select><label style="min-width:0">sentido</label><select id="paSentido"><option value="1">adelante</option><option value="-1">atrás</option></select></div>
+   <div class="row"><label>Desde / hasta</label><input type="number" id="paDesde" value="10" min="0" max="99"><input type="number" id="paHasta" value="100" min="1" max="100"><span class="mut">%</span><label style="min-width:0">paso</label><input type="number" id="paPaso" value="2" min="1" max="20"><label style="min-width:0">espera</label><input type="number" id="paEspera" value="0.4" min="0.2" max="3" step="0.1"><span class="mut">s</span></div>
+   <div class="row"><label style="min-width:0;color:var(--tx)"><input type="checkbox" id="paCurva" checked> Curva completa (sigue hasta el máximo; si no, baja apenas arranca)</label></div>
+   <div class="row"><label style="min-width:0;color:var(--tx)"><input type="checkbox" id="paAire"> Las ruedas están en el aire</label></div>
+   <div class="row"><button class="pri" id="paIr">Probar arranque</button><button class="bad" id="paStop">Cancelar</button><span class="mut" id="paEst"></span></div>
+   <div id="paRes"></div><canvas id="paGraf" width="640" height="230"></canvas>
+   <hr>
+   <div class="row"><button class="pri" id="ruedasGuardar">Guardar configuración de ruedas</button><span class="mut" id="ruedasEst" style="font-size:12px"></span></div>
+   <div class="mut" style="font-size:12px">Guarda el sentido de cada rueda y el resultado de la última prueba de arranque. El sentido se le vuelve a mandar al robot al conectar o reiniciar.</div>
+  </div>
+  <div class="card"><h2>Brazo — servos, límites y teclado numérico</h2>
+   <div class="two">
+    <div class="keys pad" id="padBrazo">
+     <div class="k" data-k="Numpad7">7<small>codo +</small></div><div class="k" data-k="Numpad8">8<small>hombro +</small></div><div class="k" data-k="Numpad9">9<small>pinza +</small></div>
+     <div class="k" data-k="Numpad4">4<small>base −</small></div><div class="k" data-k="Numpad5">5<small>reposo</small></div><div class="k" data-k="Numpad6">6<small>base +</small></div>
+     <div class="k" data-k="Numpad1">1<small>codo −</small></div><div class="k" data-k="Numpad2">2<small>hombro −</small></div><div class="k" data-k="Numpad3">3<small>pinza −</small></div>
+    </div>
+    <div>
+     <div class="row"><label>Velocidad</label><input type="range" id="armdps" min="10" max="150" value="45"><output id="armo">45°/s</output></div>
+     <div class="row"><button class="pri" id="armar">Activar todos (a reposo)</button></div>
+     <div class="row"><button id="soltar">Soltar todos</button><button id="reposo">Ir a reposo</button></div>
+    </div>
+   </div>
+   <div id="svRows"></div>
+   <div class="row"><button class="pri" id="guardarLim">Guardar límites</button><span class="mut" id="svEstado"></span></div>
+   <div class="mut" style="font-size:12px">Cada servo se activa con su casilla: salta al ángulo del deslizador, así que sostené el brazo. Los límites mín/máx son los que aplica el robot (nunca pasan el tope de cada servo). El reposo lo usan «Activar todos», «Ir a reposo» y la tecla 5. Grados nominales: 500 µs = 0°, 2500 µs = 180°. Con NumLock apagado el teclado numérico no manda estos códigos.</div>
+  </div>
+ </div>
+ <div class="col">
+  <div class="card"><h2>Sonares</h2>
+   <div class="meas"><span>frente</span><div class="bar"><i id="bF"></i></div><span id="tF">–</span></div>
+   <div class="meas"><span>derecha</span><div class="bar"><i id="bD"></i></div><span id="tD">–</span></div>
+   <div class="meas"><span>izquierda</span><div class="bar"><i id="bI"></i></div><span id="tI">–</span></div>
+  </div>
+  <div class="card"><h2>IMU (MPU-6050)</h2>
+   <div class="two">
+    <div><div class="mut">rumbo (yaw)</div><div class="big" id="yaw">–</div><div class="mut">velocidad de giro <b id="yr">–</b> °/s</div></div>
+    <div><div class="mut">inclinación (aprox.)</div><div>alabeo <b id="roll">–</b>° · cabeceo <b id="pitch">–</b>°</div><div class="mut">temp <b id="temp">–</b> °C · errores I²C <b id="imuerr">–</b></div></div>
+   </div>
+   <div class="row" style="margin-top:10px"><button id="yaw0">Rumbo = 0</button><button id="cal">Calibrar IMU (robot quieto)</button></div>
+  </div>
+  <div class="card"><h2>Ruedas — encoders</h2>
+   <div id="ruedas"></div>
+   <div class="row"><button class="sm" id="z">Encoders en 0</button><span class="mut" style="font-size:12px">Invertir sentido:</span>
+    <button class="sm" data-pol="fl">FL</button><button class="sm" data-pol="fr">FR</button><button class="sm" data-pol="rl">RL</button><button class="sm" data-pol="rr">RR</button></div>
+  </div>
+  <div class="card"><h2>Grabar prueba</h2>
+   <div class="row"><label>Tipo</label><select id="etq"><option>recta</option><option>giro90</option><option>giro180</option><option>enderezar</option><option>frenado</option><option>libre</option></select>
+    <input type="text" id="nota" placeholder="nota (opcional)"></div>
+   <div class="row"><button class="pri" id="grab">● Grabar</button><button id="marca">Marca</button><button id="buena">★ Guardar como buena</button></div>
+   <div class="mut" id="grabest">sin grabar</div>
+  </div>
+  <div class="card"><h2>Firmware del robot</h2>
+   <div class="mut" id="otaVer">–</div>
+   <div class="row"><button class="pri" id="otaBtn">Actualizar por Wi-Fi</button><span class="mut" id="otaEst"></span></div>
+   <div class="bar"><i id="otaBar"></i></div>
+   <div class="mut" style="font-size:12px;margin-top:6px">Primero compilá con <code>idf.py build</code> en <code>firmware/s3_remoto</code>. Este botón envía ese archivo al robot. <b>Al reiniciar, el brazo queda suelto: sostenelo.</b> Si el firmware nuevo no se conecta al Wi-Fi, el robot vuelve solo al anterior.</div>
+  </div>
+  <div class="card"><h2>Mensajes del robot</h2><div id="log">–</div></div>
+ </div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const post=(u,d)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d||{})}).then(r=>r.json()).catch(()=>({ok:false,error:'sin conexión con el panel'}));
+const cmd=c=>post('/api/cmd',{cmd:c});
+const down=new Set();                 // teclas apretadas (event.code)
+let est=null, angulos={base:95,hombro:60,codo:180,pinza:150}, iniciado={}, svErr='', tCap=0, camInit=false, graficoClave='';
+const SV=['base','hombro','codo','pinza'];
+const activo=n=>!!(est&&est.brazo_on&&est.brazo_on[n]);
+const WHEELS=['FL','FR','RL','RR'];
+$('ruedas').innerHTML=WHEELS.map(w=>`<div class="meas"><span>${w}</span><div class="bar cen"><i id="w${w}"></i></div><span id="t${w}">–</span></div>`).join('');
+
+/* ---------- teclado ---------- */
+const JOG={Numpad4:['base',-1],Numpad6:['base',1],Numpad8:['hombro',1],Numpad2:['hombro',-1],Numpad7:['codo',1],Numpad1:['codo',-1],Numpad9:['pinza',1],Numpad3:['pinza',-1]};
+const DRIVE=['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
+function resaltar(){document.querySelectorAll('.k[data-k]').forEach(k=>k.classList.toggle('on',down.has(k.dataset.k)))}
+function escribiendo(){const a=document.activeElement;return a&&(a.tagName==='INPUT'&&(a.type==='text'||a.type==='number')||a.tagName==='SELECT')}
+function pararTodo(){down.clear();resaltar();ceroInd();post('/api/mando',{f:0,t:0,v:+$('v').value,g:+$('g').value/100});cmd('x')}
+addEventListener('keydown',e=>{
+  if(escribiendo())return;
+  if(e.code==='Space'){e.preventDefault();pararTodo();return}
+  if(e.code==='NumpadAdd'||e.code==='NumpadSubtract'){e.preventDefault();const v=Math.max(10,Math.min(100,+$('v').value+(e.code==='NumpadAdd'?5:-5)));$('v').value=v;$('vo').textContent=v+'%';return}
+  if(DRIVE.includes(e.code)||e.code in JOG||e.code==='Numpad5'){e.preventDefault()}
+  if(e.code==='Numpad5'&&!down.has('Numpad5'))irReposo();
+  if(DRIVE.includes(e.code)||e.code in JOG||e.code==='Numpad5'){down.add(e.code);resaltar()}
+});
+addEventListener('keyup',e=>{down.delete(e.code);resaltar()});
+addEventListener('blur',pararTodo);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)pararTodo()});
+/* teclas en pantalla (mouse o dedo) */
+document.querySelectorAll('.k[data-k]').forEach(k=>{
+  const c=k.dataset.k;
+  k.addEventListener('pointerdown',e=>{e.preventDefault();down.add(c);if(c==='Numpad5')irReposo();resaltar()});
+  for(const ev of ['pointerup','pointerleave','pointercancel'])k.addEventListener(ev,()=>{down.delete(c);resaltar()});
+});
+
+/* ---------- mando de ruedas: 20 veces por segundo ---------- */
+setInterval(()=>{
+  if(document.hidden)return;
+  if($('indOn').checked){post('/api/ruedas',{activo:true,...leerInd()});return}
+  const f=(down.has('ArrowUp')?1:0)-(down.has('ArrowDown')?1:0), t=(down.has('ArrowRight')?1:0)-(down.has('ArrowLeft')?1:0);
+  post('/api/mando',{f,t,v:+$('v').value,g:+$('g').value/100});
+},50);
+
+/* ---------- ruedas: control individual (una orden por rueda) ---------- */
+$('indRows').innerHTML=WHEELS.map(w=>`<div class="rd"><span>${w}</span><input type="range" id="ri_${w}" min="-100" max="100" step="1" value="0"><output id="ro_${w}">0%</output><button class="sm" data-r0="${w}">0</button><button class="sm" data-rp="${w}">1 s ▲</button><span class="mut" id="rr_${w}">–</span></div>`).join('');
+function ponerRI(w,v){$('ri_'+w).value=v;$('ro_'+w).textContent=v+'%'}
+function ceroInd(){WHEELS.forEach(w=>ponerRI(w,0))}
+function leerInd(){const o={};WHEELS.forEach(w=>o[w.toLowerCase()]=+$('ri_'+w).value);return o}
+function pulso(w){const v=Math.max(10,Math.min(100,+$('indPulso').value||40));ponerRI(w,v);setTimeout(()=>ponerRI(w,0),1000)}
+function setInd(on){ceroInd();post('/api/ruedas',{activo:on,...leerInd()})}
+WHEELS.forEach(w=>{const el=$('ri_'+w);el.oninput=()=>$('ro_'+w).textContent=el.value+'%';el.onchange=()=>{if($('indResorte').checked)ponerRI(w,0)}});
+document.querySelectorAll('[data-r0]').forEach(b=>b.onclick=()=>ponerRI(b.dataset.r0,0));
+document.querySelectorAll('[data-rp]').forEach(b=>b.onclick=()=>{
+  if(!$('indOn').checked){$('indOn').checked=true;setInd(true)}
+  const w=b.dataset.rp;pulso(w)});
+$('indOn').onchange=()=>setInd($('indOn').checked);
+$('indCero').onclick=ceroInd;
+
+/* ---------- brazo: cada servo se activa por separado; los angulos los integra el navegador mientras se aprieta la tecla ---------- */
+const usTxt=g=>Math.round(500+g*2000/180);
+$('svRows').innerHTML=SV.map(n=>`<div class="sv" id="sv_${n}">
+ <div class="svh"><label><input type="checkbox" data-on="${n}"> ${n}</label><span class="mut" id="svva_${n}">suelto</span><output id="svo_${n}">–</output></div>
+ <input type="range" id="svr_${n}" min="0" max="180" step="1" value="90">
+ <div class="svl">mín <input type="number" id="svmin_${n}" step="1"> máx <input type="number" id="svmax_${n}" step="1"> reposo <input type="number" id="svrep_${n}" step="1"> <span id="svus_${n}"></span></div>
+</div>`).join('');
+let enviado={};
+function irReposo(){if(!est)return;for(const n of SV){if(!activo(n))continue;angulos[n]=est.servos[n][2];enviarServo(n,true)}}
+function enviarServo(n,fuerza){if(!activo(n))return;if(fuerza||Math.abs((enviado[n]??-999)-angulos[n])>=0.4){enviado[n]=angulos[n];post('/api/servo',{nombre:n,grados:angulos[n]})}}
+function aplicarLimites(n){
+  const v=k=>parseFloat($('sv'+k+'_'+n).value),lo=v('min'),hi=v('max'),rep=v('rep');
+  if([lo,hi,rep].some(isNaN)){svErr=n+': escribí un número en mín, máx y reposo';return}
+  post('/api/limites',{nombre:n,min:lo,max:hi,reposo:rep}).then(r=>{svErr=r.ok?'':(r.error||'no se pudo cambiar el límite')})}
+SV.forEach(n=>{
+  $('svr_'+n).oninput=e=>{angulos[n]=+e.target.value;$('svo_'+n).textContent=Math.round(angulos[n])+'°';enviarServo(n)};
+  document.querySelector(`[data-on="${n}"]`).onchange=e=>{
+    if(e.target.checked){enviado={};post('/api/servo',{nombre:n,grados:angulos[n]})}else post('/api/servo',{nombre:n,off:true})};
+  for(const k of ['min','max','rep']){const el=$('sv'+k+'_'+n);el.onchange=()=>aplicarLimites(n);el.onkeydown=e=>{if(e.key==='Enter')el.blur()}}
+});
+let tAnt=performance.now();
+setInterval(()=>{
+  const ahora=performance.now(),dt=(ahora-tAnt)/1000;tAnt=ahora;
+  if(!est)return;
+  const dps=+$('armdps').value;
+  for(const c of down){const j=JOG[c];if(!j)continue;const [n,s]=j;if(!activo(n))continue;const [lo,hi]=est.servos[n];angulos[n]=Math.max(lo,Math.min(hi,angulos[n]+s*dps*dt));enviarServo(n)}
+},30);
+$('armar').onclick=()=>{post('/api/brazo',{accion:'activar'}).then(r=>{if(r.ok){enviado={};for(const n of SV)angulos[n]=est.servos[n][2]}})};
+$('soltar').onclick=()=>post('/api/brazo',{accion:'soltar'});
+$('reposo').onclick=irReposo;
+$('guardarLim').onclick=()=>post('/api/guardar_limites').then(r=>{svErr=r.ok?'':'No se pudo guardar: '+r.error});
+
+
+/* ---------- asistente de sentido de las ruedas ---------- */
+const DESC={FL:'delantera izquierda',FR:'delantera derecha',RL:'trasera izquierda',RR:'trasera derecha'};
+let asis=null;
+function asisPulso(){
+  const w=WHEELS[asis.i];$('asis').hidden=false;$('asisBtns').hidden=true;
+  if(!$('indOn').checked){$('indOn').checked=true;setInd(true)}
+  $('asisTxt').innerHTML=`<b>${w}</b> (${DESC[w]}) · rueda ${asis.i+1} de 4<br>Mirá la rueda: va a girar 1 s...`;
+  pulso(w);setTimeout(()=>{if(asis){$('asisTxt').innerHTML=`<b>${w}</b> (${DESC[w]}) · rueda ${asis.i+1} de 4<br>¿Hacia dónde giró? (adelante = el borde de arriba va hacia el frente del auto)`;$('asisBtns').hidden=false}},1100)}
+function asisFin(){asis=null;$('asis').hidden=true;$('indOn').checked=false;setInd(false)}
+$('asisBtn').onclick=()=>{asis={i:0};asisPulso()};
+$('asisRep').onclick=()=>{if(asis)asisPulso()};
+$('asisFin').onclick=asisFin;
+$('asisInv').onclick=()=>{if(!asis||!est)return;const w=WHEELS[asis.i];post('/api/pol',{rueda:w,valor:-est.pol[w]}).then(()=>setTimeout(()=>{if(asis){$('asisTxt').innerHTML+='<br><span class="warn">Invertida: probá de nuevo.</span>';asisPulso()}},300))};
+$('asisOk').onclick=()=>{if(!asis)return;asis.i++;if(asis.i>=WHEELS.length){asisFin();alert('Listo. Ahora apretá «Guardar configuración de ruedas».')}else asisPulso()};
+
+/* ---------- prueba de arranque ---------- */
+$('paIr').onclick=()=>{
+  if(!$('paAire').checked){alert('Marcá «Las ruedas están en el aire» antes de empezar.');return}
+  post('/api/arranque',{accion:'iniciar',ruedas:$('paRueda').value,sentido:+$('paSentido').value,desde:+$('paDesde').value,hasta:+$('paHasta').value,paso:+$('paPaso').value,espera:+$('paEspera').value,curva:$('paCurva').checked,aire:true}).then(r=>{if(!r.ok)alert(r.error)})};
+$('paStop').onclick=()=>post('/api/arranque',{accion:'cancelar'});
+$('ruedasGuardar').onclick=()=>post('/api/guardar_ruedas').then(r=>{if(!r.ok)alert(r.error)});
+const COLW={FL:'#4cc2ff',FR:'#3ddc84',RL:'#ffc857',RR:'#ff6b6b'};
+function grafico(res){
+  const cv=$('paGraf'),g=cv.getContext('2d'),W=cv.width,H=cv.height,m={l:46,r:12,t:12,b:26};
+  const css=getComputedStyle(document.documentElement),mut=css.getPropertyValue('--mut').trim()||'#888',line=css.getPropertyValue('--line').trim()||'#333';
+  g.clearRect(0,0,W,H);
+  let ymax=50;for(const w in res)for(const p of res[w].subida.concat(res[w].bajada))ymax=Math.max(ymax,p.flancos_s||0);
+  ymax=Math.ceil(ymax/50)*50;
+  const X=p=>m.l+(W-m.l-m.r)*p/100,Y=v=>H-m.b-(H-m.t-m.b)*v/ymax;
+  g.font='12px system-ui';g.fillStyle=mut;g.strokeStyle=line;g.lineWidth=1;g.setLineDash([]);
+  for(let p=0;p<=100;p+=20){g.beginPath();g.moveTo(X(p),m.t);g.lineTo(X(p),H-m.b);g.stroke();g.textAlign=p===100?'right':'center';g.fillText(p+'%',X(p),H-8)}
+  g.textAlign='left';
+  for(let k=0;k<=4;k++){const v=ymax*k/4;g.beginPath();g.moveTo(m.l,Y(v));g.lineTo(W-m.r,Y(v));g.stroke();g.fillText(Math.round(v),4,Y(v)+4)}
+  g.textAlign='right';g.fillText('flancos/s contra PWM (continua: sube, rayas: baja)',W-m.r-4,m.t+10);g.textAlign='left';
+  let lx=m.l+8;
+  for(const w in res){
+    g.strokeStyle=COLW[w];g.fillStyle=COLW[w];g.lineWidth=2;
+    for(const [pts,dash] of [[res[w].subida,[]],[res[w].bajada,[5,4]]]){
+      g.setLineDash(dash);g.beginPath();pts.forEach((p,i)=>{const x=X(p.pct),y=Y(p.flancos_s||0);i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke()}
+    g.setLineDash([]);g.fillRect(lx,H-m.b-14,12,3);g.fillText(w,lx+16,H-m.b-9);lx+=52;
+  }
+}
+function pintarArranque(a){
+  const act=a.activa;
+  $('paIr').disabled=act;$('paStop').disabled=!act;
+  $('paEst').textContent=act?`${a.rueda} · ${a.fase} · ${a.pct} %`:(a.estado==='lista'?'lista':a.estado==='cancelada'?'cancelada':a.estado==='error'?'error: '+a.msg:'');
+  const clave=JSON.stringify(a.res)+a.estado;
+  $('paGraf').hidden=!Object.keys(a.res).length;
+  if(clave===graficoClave)return;graficoClave=clave;
+  const filas=Object.keys(a.res).map(w=>{const x=a.res[w];return `<tr><td><b style="color:${COLW[w]}">${w}</b></td><td>${x.arranca==null?'<span class="bad">no giró</span>':x.arranca+' %'}</td><td>${x.frena==null?'–':x.frena+' %'}</td></tr>`}).join('');
+  $('paRes').innerHTML=filas?`<table class="tbl"><tr><th>Rueda</th><th>Arranca a</th><th>Se detiene a</th></tr>${filas}</table>`:'';
+  grafico(a.res);
+}
+
+/* ---------- ajustes de la camara ---------- */
+const CAMSL=[['brightness','Brillo'],['contrast','Contraste'],['saturation','Saturación'],['quality','Calidad JPEG (menor = mejor)'],['fps_max','FPS máximo']];
+$('camSliders').innerHTML=CAMSL.map(([v,t])=>`<div class="row" id="cf_${v}" hidden><label>${t}</label><input type="range" id="c_${v}" min="0" max="1" step="1"><output id="co_${v}">–</output></div>`).join('');
+const FS=[[5,'QVGA 320×240'],[6,'CIF 400×296'],[7,'HVGA 480×320'],[8,'VGA 640×480'],[9,'SVGA 800×600'],[10,'XGA 1024×768'],[11,'HD 1280×720'],[12,'SXGA 1280×1024'],[13,'UXGA 1600×1200']];
+$('c_framesize').innerHTML=FS.map(([v,t])=>`<option value="${v}">${t}</option>`).join('');
+const camSet=(v,x)=>post('/api/cam/set',{var:v,val:x}).then(r=>{if(!r.ok)$('camMsg').innerHTML='<span class="bad">'+r.error+'</span>'});
+for(const v of ['hmirror','vflip'])$('c_'+v).onchange=e=>camSet(v,e.target.checked?1:0);
+for(const [v] of CAMSL){const el=$('c_'+v);el.oninput=()=>$('co_'+v).textContent=el.value;el.onchange=()=>camSet(v,+el.value)}
+$('c_framesize').onchange=e=>{camSet('framesize',+e.target.value);e.target.blur()};
+$('camGuardar').onclick=()=>post('/api/cam/guardar').then(r=>{if(!r.ok)$('camMsg').innerHTML='<span class="bad">'+r.error+'</span>'});
+function pintarCamara(c){
+  if(!camInit&&c.url&&!$('camurl').value){$('camurl').value=c.url;camInit=true}
+  $('camEst').textContent=c.ok?`conectada ${c.ip} · ${f1(c.fps,1)} fps · ${c.rssi??'–'} dBm`:`sin respuesta de ${c.ip}`;
+  if(c.ok){
+    for(const v of ['hmirror','vflip']){const el=$('c_'+v);if(document.activeElement!==el)el.checked=!!c.ajustes[v]}
+    for(const [v] of CAMSL){const f=$('cf_'+v),r=c.rangos[v];f.hidden=!r;if(!r)continue;const el=$('c_'+v);el.min=r[0];el.max=r[1];if(document.activeElement!==el){el.value=c.ajustes[v];$('co_'+v).textContent=c.ajustes[v]}}
+    const fs=$('c_framesize');if(document.activeElement!==fs)fs.value=c.ajustes.framesize;
+  }
+  $('camMsg').innerHTML=c.sucio?'<span class="warn">cambios sin guardar</span>':(c.msg||(Object.keys(c.guardada).length?'configuración guardada':'sin configuración guardada'));
+}
+
+/* ---------- firmware del robot ---------- */
+$('otaBtn').onclick=()=>{if(confirm('El robot se va a reiniciar y el brazo queda SUELTO: sostenelo o ponelo en reposo. ¿Actualizar el firmware?'))post('/api/ota').then(r=>{if(!r.ok)alert(r.error)})};
+function pintarOta(s){
+  const o=s.ota,b=o.bin;
+  $('otaVer').innerHTML=`Robot: <b>${s.version||'–'}</b><br>Firmware compilado: ${b?`${b.ruta} · ${(b.bytes/1024).toFixed(0)} KB · ${b.fecha}`:'<span class="warn">no hay (corré idf.py build)</span>'}`;
+  const ocupado=o.estado==='subiendo'||o.estado==='reiniciando';
+  $('otaBtn').disabled=ocupado||!s.conectado||!b;
+  $('otaBar').style.width=(ocupado||o.estado==='listo'?o.pct:0)+'%';
+  $('otaEst').innerHTML=o.estado==='error'?'<span class="bad">'+o.msg+'</span>':(o.estado==='subiendo'?'subiendo '+o.pct+' %':(o.msg||''));
+}
+
+/* ---------- botones ---------- */
+$('parar').onclick=pararTodo;
+$('yaw0').onclick=()=>cmd('yaw0');$('cal').onclick=()=>{if(confirm('El robot tiene que estar QUIETO unos 2 segundos. ¿Calibrar?'))cmd('cal')};
+$('z').onclick=()=>cmd('z');
+document.querySelectorAll('[data-pol]').forEach(b=>b.onclick=()=>{if(!est)return;const w=b.dataset.pol.toUpperCase();post('/api/pol',{rueda:w,valor:-est.pol[w]})});
+$('v').oninput=()=>$('vo').textContent=$('v').value+'%';
+$('g').oninput=()=>$('go').textContent=($('g').value/100).toFixed(2);
+$('cap').onchange=()=>{tCap=Date.now();$('capo').textContent=$('cap').value+'%';cmd('cap '+$('cap').value)};
+$('cap').oninput=()=>$('capo').textContent=$('cap').value+'%';
+$('armdps').oninput=()=>$('armo').textContent=$('armdps').value+'°/s';
+$('armdps').onchange=()=>cmd('vel '+$('armdps').value);
+$('camver').onclick=()=>{const u=$('camurl').value.trim();if(!u)return;try{localStorage.setItem('camurl',u)}catch(e){};$('cam').src=u;$('cam').hidden=false};
+$('camoff').onclick=()=>{$('cam').removeAttribute('src');$('cam').hidden=true};
+try{const u=localStorage.getItem('camurl');if(u)$('camurl').value=u}catch(e){}
+$('grab').onclick=()=>{const g=est&&est.grabando.activo;post('/api/grabar',g?{accion:'parar'}:{accion:'iniciar',etiqueta:$('etq').value,nota:$('nota').value})};
+$('marca').onclick=()=>{const t=prompt('Texto de la marca (ej: "empieza el giro")');if(t)post('/api/marca',{texto:t})};
+$('buena').onclick=()=>post('/api/buena').then(r=>{if(!r.ok)alert(r.error)});
+
+/* Sin foco en botones ni sliders: si no, las flechas moverian el slider y Espacio apretaria el boton */
+document.addEventListener('click',e=>{if(e.target.tagName==='BUTTON')e.target.blur()});
+document.addEventListener('change',e=>{if(e.target.type==='range'||e.target.type==='checkbox'||e.target.type==='number')e.target.blur()});
+document.addEventListener('pointerup',e=>{if(e.target.type==='range')setTimeout(()=>e.target.blur(),0)});
+
+/* ---------- pantalla ---------- */
+const f1=(x,d)=>(x==null||isNaN(x))?'–':(+x).toFixed(d);
+function sonar(id,idt,d){const el=$(id);if(d==null||d<0){el.style.width='0';$(idt).textContent='sin eco';return}
+  el.style.width=Math.min(100,d/1.0*100)+'%';el.style.background=d<0.10?'var(--bad)':d<0.25?'var(--warn)':'var(--ac)';$(idt).textContent=(d*100).toFixed(0)+' cm'}
+function centrada(id,v,max){const el=$(id);const p=Math.max(-1,Math.min(1,v/max))*50;el.style.width=Math.abs(p)+'%';el.style.left=p>=0?'50%':(50+p)+'%'}
+async function tick(){
+  let s;try{s=await (await fetch('/api/estado')).json()}catch(e){$('conn').textContent='el panel no responde';return}
+  est=s;const T=s.T||{},S=s.S||{};
+  $('dot').className='dot'+(s.conectado?' on':'');
+  $('conn').innerHTML=s.conectado?'robot conectado · <b>'+s.ip+'</b>':'buscando al robot…';
+  $('rtt').textContent=s.rtt_ms??'–';$('rssi').textContent=S.rssi!=null?S.rssi:'–';
+  $('imuok').textContent=S.imu_ok==null?'–':(S.imu_ok?'ok':'NO RESPONDE');$('imuok').className=S.imu_ok===0?'bad':'';
+  centrada('bIzq',s.mando.izq,100);centrada('bDer',s.mando.der,100);$('tIzq').textContent='izq '+s.mando.izq;$('tDer').textContent='der '+s.mando.der;
+  sonar('bF','tF',T.son_F);sonar('bD','tD',T.son_D);sonar('bI','tI',T.son_I);
+  $('yaw').textContent=f1(T.yaw,1)+'°';$('yr').textContent=f1(T.yaw_rate,1);$('temp').textContent=f1(T.temp,1);$('imuerr').textContent=T.imu_err??'–';
+  if(T.ax!=null){$('roll').textContent=f1(Math.atan2(T.ay,T.az)*57.2958,1);$('pitch').textContent=f1(Math.atan2(-T.ax,Math.hypot(T.ay,T.az))*57.2958,1)}
+  WHEELS.forEach(w=>{const r=T['r_'+w]||0,p=T['p_'+w]||0;centrada('w'+w,(p<0?-1:1)*r,250);$('t'+w).textContent=f1(r,0)+'/s · '+f1(T['e_'+w],0);$('rr_'+w).textContent=f1(r,0)+'/s'});
+  for(const n of SV){
+    const [lo,hi,rep]=s.servos[n],act=!!s.brazo_on[n],el=$('svr_'+n);
+    if(!(n in iniciado)){angulos[n]=s.brazo[n];iniciado[n]=true}
+    const prev=angulos[n];angulos[n]=Math.max(lo,Math.min(hi,angulos[n]));
+    if(act&&prev!==angulos[n])enviarServo(n,true);                     // el limite nuevo dejo el angulo afuera
+    if(el.min!=lo)el.min=lo;if(el.max!=hi)el.max=hi;
+    if(document.activeElement!==el)el.value=angulos[n];
+    $('svo_'+n).textContent=Math.round(angulos[n])+'°';
+    const cb=document.querySelector(`[data-on="${n}"]`);if(document.activeElement!==cb)cb.checked=act;
+    $('sv_'+n).classList.toggle('on',act);
+    $('svva_'+n).textContent=act?('objetivo en el robot '+f1(S['sv_'+n],0)+'°'):'suelto';
+    for(const [k,val] of [['min',lo],['max',hi],['rep',rep]]){const inp=$('sv'+k+'_'+n);if(document.activeElement!==inp)inp.value=val}
+    const lr=s.lim_robot[n],sync=lr[0]==null||(Math.abs(lr[0]-lo)<0.06&&Math.abs(lr[1]-hi)<0.06);
+    $('svus_'+n).innerHTML=usTxt(lo)+'–'+usTxt(hi)+' µs'+(sync?'':' <span class="warn">⚠ el robot todavía no confirmó estos límites</span>');
+  }
+  document.querySelectorAll('[data-pol]').forEach(b=>b.classList.toggle('pri',s.pol[b.dataset.pol.toUpperCase()]<0));
+  if(S.cap!=null&&document.activeElement!==$('cap')&&Date.now()-tCap>2500){$('cap').value=S.cap;$('capo').textContent=S.cap+'%'}
+  const rc=s.ruedas_cfg;$('ruedasEst').innerHTML=rc.sin_guardar?'<span class="warn">cambios sin guardar</span>':(rc.msg||'');
+  pintarArranque(s.arranque);pintarCamara(s.camara);pintarOta(s);
+  const c=s.cal;$('svEstado').innerHTML=svErr?'<span class="bad">'+svErr+'</span>':(c.sin_guardar?'<span class="warn">límites cambiados, sin guardar</span>':(c.msg||'límites guardados en '+c.ruta));
+  const g=s.grabando;$('grab').textContent=g.activo?'■ Parar':'● Grabar';$('grab').className=g.activo?'bad':'pri';
+  $('grabest').innerHTML=g.activo?`<span class="bad">● grabando</span> ${g.archivo} · ${g.filas} filas · ${g.segundos} s`:(s.ultima?`última: ${s.ultima.archivo.split('/').pop()} · ${s.ultima.filas} filas · ${s.ultima.segundos} s ${s.ultima.buena?'<b class="ok">★ buena</b>':''}`:'sin grabar');
+  $('log').textContent=(s.msgs||[]).join('\n')||'–';
+}
+setInterval(tick,100);tick();
+</script></body></html>
