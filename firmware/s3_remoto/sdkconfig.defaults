@@ -1,0 +1,11 @@
+# ESP32-S3 DevKitC-1 N16R8 (16 MB de flash). La PSRAM no se usa aca: asi 33-37 quedan libres.
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_FREERTOS_HZ=1000
+# Dos copias de la app de 2 MB cada una (la app pesa ~0,8 MB): actualizacion por Wi-Fi (OTA), ver partitions.csv
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_PARTITION_TABLE_FILENAME="partitions.csv"
+# Si el firmware nuevo no se "valida" (conectarse al Wi-Fi y vivir 10 s), el bootloader vuelve al anterior al reiniciar
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y

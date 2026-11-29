@@ -10,11 +10,16 @@
 #define SERVOS_BRAZO_H
 
 #include <math.h>
+#include <stddef.h>
 #include <stdbool.h>
 #include <stdint.h>
 
 #include "driver/gpio.h"
 #include "driver/ledc.h"
+#include "sdkconfig.h"
+#if CONFIG_IDF_TARGET_ESP32S3
+#include "driver/mcpwm_prelude.h"   /* la S3 no tiene LEDC suficiente: los 8 canales son de las ruedas */
+#endif
 #include "esp_err.h"
 
 #define SERVO_HZ 50
@@ -55,12 +60,72 @@ static uint32_t us_de_grados(float deg)
 	return SERVO_PULSO_0_US + (uint32_t)((SERVO_PULSO_180_US - SERVO_PULSO_0_US) * deg / 180.0f + 0.5f);
 }
 
+#if CONFIG_IDF_TARGET_ESP32S3
+/* ESP32-S3: MCPWM, un solo temporizador de 1 MHz y periodo de 20000 ticks (50 Hz), 2 operadores con 2 servos cada uno.
+ * Un tick = 1 us: el valor del comparador ES el ancho del pulso. Sin pulso = salida forzada a 0 (el servo se afloja).
+ * Sin probar en hardware. */
+#define SERVO_MCPWM_N 4
+static mcpwm_cmpr_handle_t servo_cmp[SERVO_MCPWM_N];
+static mcpwm_gen_handle_t servo_gen[SERVO_MCPWM_N];
+
+static void servo_escribir(const servo_t *s, uint32_t cuentas)
+{
+	int i = (int)(s->canal);   /* el campo .canal (LEDC_CHANNEL_0..3) se usa solo como indice 0..3 */
+	if (cuentas == 0) {
+		ESP_ERROR_CHECK(mcpwm_generator_set_force_level(servo_gen[i], 0, true));
+		return;
+	}
+	ESP_ERROR_CHECK(mcpwm_generator_set_force_level(servo_gen[i], -1, true));   /* suelta el forzado */
+	ESP_ERROR_CHECK(mcpwm_comparator_set_compare_value(servo_cmp[i], cuentas * SERVO_PERIODO_US / SERVO_CUENTAS_MAX));
+}
+#else
 static void servo_escribir(const servo_t *s, uint32_t cuentas)
 {
 	ledc_set_duty(LEDC_LOW_SPEED_MODE, s->canal, cuentas);
 	ledc_update_duty(LEDC_LOW_SPEED_MODE, s->canal);
 }
+#endif
 
+#if CONFIG_IDF_TARGET_ESP32S3
+/* Todos arrancan SIN pulso (salida forzada a 0). */
+static void servos_init(servo_t *s, int n)
+{
+	mcpwm_timer_handle_t timer = NULL;
+	mcpwm_timer_config_t timer_cfg = {
+		.group_id = 0,
+		.clk_src = MCPWM_TIMER_CLK_SRC_DEFAULT,
+		.resolution_hz = 1000000,
+		.count_mode = MCPWM_TIMER_COUNT_MODE_UP,
+		.period_ticks = SERVO_PERIODO_US,
+	};
+	ESP_ERROR_CHECK(mcpwm_new_timer(&timer_cfg, &timer));
+
+	mcpwm_oper_handle_t oper[2] = {NULL, NULL};
+	for (int o = 0; o < 2; o++) {
+		mcpwm_operator_config_t oper_cfg = {.group_id = 0};
+		ESP_ERROR_CHECK(mcpwm_new_operator(&oper_cfg, &oper[o]));
+		ESP_ERROR_CHECK(mcpwm_operator_connect_timer(oper[o], timer));
+	}
+	for (int i = 0; i < n && i < SERVO_MCPWM_N; i++) {
+		mcpwm_comparator_config_t cmp_cfg = {.flags.update_cmp_on_tez = true};
+		ESP_ERROR_CHECK(mcpwm_new_comparator(oper[i / 2], &cmp_cfg, &servo_cmp[i]));
+		mcpwm_generator_config_t gen_cfg = {.gen_gpio_num = s[i].pin};
+		ESP_ERROR_CHECK(mcpwm_new_generator(oper[i / 2], &gen_cfg, &servo_gen[i]));
+		ESP_ERROR_CHECK(mcpwm_comparator_set_compare_value(servo_cmp[i], 1500));
+		ESP_ERROR_CHECK(mcpwm_generator_set_action_on_timer_event(servo_gen[i],
+			MCPWM_GEN_TIMER_EVENT_ACTION(MCPWM_TIMER_DIRECTION_UP, MCPWM_TIMER_EVENT_EMPTY, MCPWM_GEN_ACTION_HIGH)));
+		ESP_ERROR_CHECK(mcpwm_generator_set_action_on_compare_event(servo_gen[i],
+			MCPWM_GEN_COMPARE_EVENT_ACTION(MCPWM_TIMER_DIRECTION_UP, servo_cmp[i], MCPWM_GEN_ACTION_LOW)));
+		ESP_ERROR_CHECK(mcpwm_generator_set_force_level(servo_gen[i], 0, true));
+		s[i].canal = (ledc_channel_t)i;
+		s[i].activo = false;
+		s[i].estaba_activo = false;
+		s[i].meta_deg = s[i].objetivo_deg;
+	}
+	ESP_ERROR_CHECK(mcpwm_timer_enable(timer));
+	ESP_ERROR_CHECK(mcpwm_timer_start_stop(timer, MCPWM_TIMER_START_NO_STOP));
+}
+#else
 /* Un solo temporizador (50 Hz, 16 bits) compartido por los 4 canales. Todos arrancan SIN pulso. */
 static void servos_init(servo_t *s, int n)
 {
@@ -89,6 +154,7 @@ static void servos_init(servo_t *s, int n)
 		s[i].meta_deg = s[i].objetivo_deg;
 	}
 }
+#endif
 
 /* Cambia los limites del servo (los manda la PC). La ESP32 no confia en la PC: los deja entre 0 grados y el tope de este servo
  * y descarta un rango invalido (con menos de 1 grado de ancho, o con un NaN). Si el rango es invalido, quedan los anteriores. */

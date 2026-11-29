@@ -34,6 +34,7 @@
 #pragma GCC diagnostic pop
 #include "guardia.h"
 #include "servos_brazo.h"
+#include "placa.h"
 
 /* Robot de 4 ruedas + brazo de 4 servos, los dos en la misma ESP32 (fusion de robot_4ruedas + brazo_sliders: antes eran
  * dos firmwares separados y la prueba de banco sin camara necesitaba reflashear entre mover el robot y mover el brazo,
@@ -84,14 +85,11 @@
  *                          [21..22] reposo seguro en uso (hombro, codo), ya acotado a sus limites
  * linear.x es m/s de verdad (en v8d, 0,5 equivalia a 75 flancos/s = 0,395 m/s).
  * Pines: hardware/electronica/propuesta-v0.2.md, mapa B-rueda (RR_IB en el 32).
- * Sonares (firmware/pruebas/comun/sonar.h): frontal TRIG 5 / ECHO 13, derecho 15 / 4, izquierdo 14 / 12. Un disparo cada 60 ms
- * en la secuencia frontal, derecho, frontal, izquierdo: el frontal se mide cada 120 ms y los laterales cada 240 ms.
- * Servos del brazo (servos_brazo.h, pines libres con el cableado actual): base 18, hombro 19, codo 21, pinza 22. Los canales
- * LEDC de las ruedas (LEDC_HIGH_SPEED_MODE) y los del brazo (LEDC_LOW_SPEED_MODE) son dos perifericos aparte del ESP32
- * clasico: no compiten entre si aunque los dos usen el canal 0 y el LEDC_TIMER_0 de su propio grupo. */
+ * Pines, canales PWM y recursos de la placa: placa.h (ESP32 clasica de 38 pines y ESP32-S3 N16R8 de 44). Sonares: un disparo cada
+ * 60 ms en la secuencia frontal, derecho, frontal, izquierdo: el frontal se mide cada 120 ms y los laterales cada 240 ms.
+ * Los 4 servos del brazo (servos_brazo.h) van por LEDC low speed en la clasica y por MCPWM en la S3 (alli los 8 canales LEDC son de las ruedas). */
 
 #define N_RUEDAS 4
-#define PIN_LED GPIO_NUM_2
 #define PWM_HZ 5000
 #define PWM_MAX 1023                /* 10 bits */
 
@@ -190,16 +188,16 @@ typedef struct {
 
 /* Polaridad: +1 salvo FR (-1: el motor delantero derecho gira al reves con IA; invertida el 5/11) */
 static rueda_t W[N_RUEDAS] = {
-	{.nombre = "FL", .pin_ia = GPIO_NUM_25, .pin_ib = GPIO_NUM_26, .pin_enc = GPIO_NUM_34, .canal_ia = LEDC_CHANNEL_0,
+	{.nombre = "FL", .pin_ia = PIN_FL_IA, .pin_ib = PIN_FL_IB, .pin_enc = PIN_FL_ENC, .canal_ia = LEDC_CHANNEL_0,
 	 .canal_ib = LEDC_CHANNEL_1, .polaridad = +1, .curva = CURVA_DEL, .n_curva = N_CURVA(CURVA_DEL), .d_min = 0.36f,
 	 .nivel_kick_ini = 0},
-	{.nombre = "FR", .pin_ia = GPIO_NUM_17, .pin_ib = GPIO_NUM_33, .pin_enc = GPIO_NUM_36, .canal_ia = LEDC_CHANNEL_2,
+	{.nombre = "FR", .pin_ia = PIN_FR_IA, .pin_ib = PIN_FR_IB, .pin_enc = PIN_FR_ENC, .canal_ia = LEDC_CHANNEL_2,
 	 .canal_ib = LEDC_CHANNEL_3, .polaridad = -1, .curva = CURVA_DEL, .n_curva = N_CURVA(CURVA_DEL), .d_min = 0.36f,
 	 .nivel_kick_ini = 0},
-	{.nombre = "RL", .pin_ia = GPIO_NUM_27, .pin_ib = GPIO_NUM_16, .pin_enc = GPIO_NUM_35, .canal_ia = LEDC_CHANNEL_4,
+	{.nombre = "RL", .pin_ia = PIN_RL_IA, .pin_ib = PIN_RL_IB, .pin_enc = PIN_RL_ENC, .canal_ia = LEDC_CHANNEL_4,
 	 .canal_ib = LEDC_CHANNEL_5, .polaridad = +1, .curva = CURVA_RL, .n_curva = N_CURVA(CURVA_RL), .d_min = 0.40f,
 	 .nivel_kick_ini = 2},
-	{.nombre = "RR", .pin_ia = GPIO_NUM_23, .pin_ib = GPIO_NUM_32, .pin_enc = GPIO_NUM_39, .canal_ia = LEDC_CHANNEL_6,
+	{.nombre = "RR", .pin_ia = PIN_RR_IA, .pin_ib = PIN_RR_IB, .pin_enc = PIN_RR_ENC, .canal_ia = LEDC_CHANNEL_6,
 	 .canal_ib = LEDC_CHANNEL_7, .polaridad = +1, .curva = CURVA_RR, .n_curva = N_CURVA(CURVA_RR), .d_min = 0.50f,
 	 .nivel_kick_ini = 2},
 };
@@ -238,12 +236,12 @@ enum { FASE_LIBRE = 0, FASE_ESPERANDO = 1, FASE_GIRANDO = 2 };
  *   los que elegiste en el banco: base 0-180, hombro 10-125, codo 80-200, pinza 100-180 (la pinza cierra apretada en 114).
  * Objetivo inicial: el reposo seguro para el hombro y el codo, el centro (95) para la base. */
 static servo_t servos[N_SERVOS] = {
-	{.nombre = "base", .pin = GPIO_NUM_18, .canal = LEDC_CHANNEL_0, .tope_max_deg = 180.0f, .min_deg = 0.0f, .max_deg = 180.0f, .objetivo_deg = 95.0f, .actual_deg = 95.0f},
+	{.nombre = "base", .pin = PIN_SERVO_BASE, .canal = LEDC_CHANNEL_0, .tope_max_deg = 180.0f, .min_deg = 0.0f, .max_deg = 180.0f, .objetivo_deg = 95.0f, .actual_deg = 95.0f},
 	/* hombro y pinza con los pines intercambiados respecto al cableado de brazo_sliders original: en este robot el
 	 * servo del hombro quedo enchufado en el conector de la pinza (GPIO22) y el de la pinza en el del hombro (GPIO19). */
-	{.nombre = "hombro", .pin = GPIO_NUM_22, .canal = LEDC_CHANNEL_1, .tope_max_deg = 180.0f, .min_deg = 10.0f, .max_deg = 125.0f, .objetivo_deg = 60.0f, .actual_deg = 60.0f},
-	{.nombre = "codo", .pin = GPIO_NUM_21, .canal = LEDC_CHANNEL_2, .tope_max_deg = 200.0f, .min_deg = 80.0f, .max_deg = 200.0f, .objetivo_deg = 180.0f, .actual_deg = 180.0f},
-	{.nombre = "pinza", .pin = GPIO_NUM_19, .canal = LEDC_CHANNEL_3, .tope_max_deg = 180.0f, .min_deg = 100.0f, .max_deg = 180.0f, .objetivo_deg = 150.0f, .actual_deg = 150.0f},
+	{.nombre = "hombro", .pin = PIN_SERVO_HOMBRO, .canal = LEDC_CHANNEL_1, .tope_max_deg = 180.0f, .min_deg = 10.0f, .max_deg = 125.0f, .objetivo_deg = 60.0f, .actual_deg = 60.0f},
+	{.nombre = "codo", .pin = PIN_SERVO_CODO, .canal = LEDC_CHANNEL_2, .tope_max_deg = 200.0f, .min_deg = 80.0f, .max_deg = 200.0f, .objetivo_deg = 180.0f, .actual_deg = 180.0f},
+	{.nombre = "pinza", .pin = PIN_SERVO_PINZA, .canal = LEDC_CHANNEL_3, .tope_max_deg = 180.0f, .min_deg = 100.0f, .max_deg = 180.0f, .objetivo_deg = 150.0f, .actual_deg = 150.0f},
 };
 
 static volatile float velocidad_brazo_dps = VELOCIDAD_INICIAL_DPS;
@@ -428,9 +426,9 @@ static volatile int mov_seq = 0;
 /* ---- Sonares y freno local ---- */
 enum { SON_F = 0, SON_D = 1, SON_I = 2, N_SONARES = 3 };
 static sonar_t S[N_SONARES] = {
-	{.nombre = "frontal", .trig = GPIO_NUM_5, .echo = GPIO_NUM_13},
-	{.nombre = "derecho", .trig = GPIO_NUM_15, .echo = GPIO_NUM_4},
-	{.nombre = "izquierdo", .trig = GPIO_NUM_14, .echo = GPIO_NUM_12},
+	{.nombre = "frontal", .trig = PIN_SON_F_TRIG, .echo = PIN_SON_F_ECHO},
+	{.nombre = "derecho", .trig = PIN_SON_D_TRIG, .echo = PIN_SON_D_ECHO},
+	{.nombre = "izquierdo", .trig = PIN_SON_I_TRIG, .echo = PIN_SON_I_ECHO},
 };
 static const int SON_SECUENCIA[4] = {SON_F, SON_D, SON_F, SON_I};   /* el frontal cada 120 ms, los laterales cada 240 ms */
 static volatile float son_m[N_SONARES] = {-1.0f, -1.0f, -1.0f};    /* ultima medicion en m; -1 si no hubo eco */
@@ -476,14 +474,14 @@ static float flancos_por_m(void)
 
 static void pwm_set(ledc_channel_t canal, uint32_t duty)
 {
-	ledc_set_duty(LEDC_HIGH_SPEED_MODE, canal, duty);
-	ledc_update_duty(LEDC_HIGH_SPEED_MODE, canal);
+	ledc_set_duty(PWM_MODE, canal, duty);
+	ledc_update_duty(PWM_MODE, canal);
 }
 
 static void pwm_init(void)
 {
 	ledc_timer_config_t timer = {
-		.speed_mode = LEDC_HIGH_SPEED_MODE,
+		.speed_mode = PWM_MODE,
 		.duty_resolution = LEDC_TIMER_10_BIT,
 		.timer_num = LEDC_TIMER_0,
 		.freq_hz = PWM_HZ,
@@ -494,7 +492,7 @@ static void pwm_init(void)
 	for (int i = 0; i < N_RUEDAS; i++) {
 		ledc_channel_config_t canal = {
 			.gpio_num = W[i].pin_ia,
-			.speed_mode = LEDC_HIGH_SPEED_MODE,
+			.speed_mode = PWM_MODE,
 			.channel = W[i].canal_ia,
 			.intr_type = LEDC_INTR_DISABLE,
 			.timer_sel = LEDC_TIMER_0,
@@ -918,7 +916,7 @@ static void callback_cmd_vel(const void *msgin)
 	W[0].objetivo_cmd = W[2].objetivo_cmd = ms_a_flancos(vl);
 	W[1].objetivo_cmd = W[3].objetivo_cmd = ms_a_flancos(vr);
 	ultimo_cmd_ms = (uint32_t)(esp_timer_get_time() / 1000);
-	gpio_set_level(PIN_LED, (vl != 0.0f || vr != 0.0f) ? 1 : 0);
+	LED_SET((vl != 0.0f || vr != 0.0f) ? 1 : 0);
 }
 
 static void callback_robot_cmd(const void *msgin)
@@ -1265,7 +1263,7 @@ void micro_ros_task(void *arg)
 			}
 		}
 		if (!conectado) {
-			gpio_set_level(PIN_LED, (esp_timer_get_time() / 250000) % 2);   /* parpadeo: esperando al agente */
+			LED_SET((esp_timer_get_time() / 250000) % 2);   /* parpadeo: esperando al agente */
 			if (rmw_uros_ping_agent_options(PING_ESPERA_MS, 1, rmw_options) == RMW_RET_OK) {
 				printf("uros: agente visible, creando entidades\n");
 				if (crear_entidades()) {
@@ -1273,7 +1271,7 @@ void micro_ros_task(void *arg)
 					agente_conectado = true;
 					fallos_ping = 0;
 					ultimo_ping_us = esp_timer_get_time();
-					gpio_set_level(PIN_LED, 0);
+					LED_SET(0);
 					printf("uros: conectado. Escucha /cmd_vel, /robot_cmd y /brazo/cmd; publica /wheel_ticks, /wheel_state y "
 					       "/brazo/estado\n");
 				} else {
@@ -1320,9 +1318,11 @@ void app_main(void)
 	}
 	encoders_init();
 
-	gpio_reset_pin(PIN_LED);
-	gpio_set_direction(PIN_LED, GPIO_MODE_OUTPUT);
-	gpio_set_level(PIN_LED, 0);
+	if (PIN_LED != GPIO_NUM_NC) {
+		gpio_reset_pin(PIN_LED);
+		gpio_set_direction(PIN_LED, GPIO_MODE_OUTPUT);
+	}
+	LED_SET(0);
 
 	/* Sonares (GPIO12, el eco izquierdo, tiene que estar en bajo al arrancar) y freno local, apagado hasta que la PC lo active */
 	guardia_init(&guardia);
