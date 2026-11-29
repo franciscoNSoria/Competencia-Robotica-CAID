@@ -28,9 +28,14 @@
  *   T: ms, e_FL e_FR e_RL e_RR (flancos acumulados CON signo), r_FL..r_RR (flancos/s), p_FL..p_RR (% aplicado),
  *      son_F son_D son_I (m, -1 = sin eco), ax ay az (g), gx gy gz (grados/s, sin sesgo), yaw (grados), yaw_rate (grados/s), temp (C), imu_err
  *   S: ms, rssi (dBm), cap (%), wd (ms), vel_servo, imu_ok, activos (mascara de servos), objetivo base hombro codo pinza (grados),
- *      y los limites vigentes: min_base max_base min_hombro max_hombro min_codo max_codo min_pinza max_pinza (grados)
+ *      los limites vigentes: min_base max_base min_hombro max_hombro min_codo max_codo min_pinza max_pinza (grados),
+ *      y el sentido de cada rueda: pol_FL pol_FR pol_RL pol_RR (1 o -1)
+ *
+ * ACTUALIZAR POR WI-FI (OTA): POST /ota en el puerto 8032 con el .bin y la cabecera X-Token (tools/remoto/ota.py o el panel).
+ *   Solo acepta imagenes de este proyecto (s3_remoto) y de ESP32-S3. Se escribe en la copia de la app que NO esta corriendo; al terminar
+ *   reinicia. Si la copia nueva no se conecta al Wi-Fi y vive 10 s, el bootloader vuelve a la anterior al reiniciar.
  *   El encoder tiene un solo canal: el signo sale del sentido en que se mando la rueda por ultima vez. */
-#define VERSION_FW "s3_remoto 0.2.0"
+#define VERSION_FW "s3_remoto 0.3.0"
 #include <math.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -44,7 +49,10 @@
 #include "driver/pulse_cnt.h"
 #include "driver/uart.h"
 #include "esp_err.h"
+#include "esp_app_format.h"
 #include "esp_event.h"
+#include "esp_http_server.h"
+#include "esp_ota_ops.h"
 #include "esp_netif.h"
 #include "esp_wifi.h"
 #include "lwip/sockets.h"
@@ -58,11 +66,15 @@
 #else
 #error "Falta main/secrets.h: copiar main/secrets.example.h como main/secrets.h y completar las redes Wi-Fi"
 #endif
+#ifndef OTA_TOKEN
+#define OTA_TOKEN "caid"                    /* clave para actualizar por Wi-Fi si secrets.h no define una */
+#endif
 #include "placa.h"
 #include "servos_brazo.h"
 #include "sonar.h"
 
 #define PUERTO_UDP 4210
+#define PUERTO_OTA 8032
 #define N_RUEDAS 4
 #define N_SERVOS 4
 #define PWM_HZ 5000
@@ -463,15 +475,24 @@ static void wifi_iniciar(void)
 /* Busca las redes de secrets.h en orden y se conecta a la primera que ve. Si se cae, vuelve a empezar. No imprime claves. */
 static void tarea_wifi(void *arg)
 {
+	int seg_ok = 0;
+	bool validado = false;
 	for (;;) {
 		if (wifi_ok) {
 			wifi_ap_record_t ap;
 			if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
 				wifi_rssi = ap.rssi;
 			}
+			if (!validado && ++seg_ok >= 10) {              /* 10 s conectado: este firmware sirve, no hace falta volver al anterior */
+				validado = true;
+				if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
+					printf("OTA: firmware validado\n");
+				}
+			}
 			vTaskDelay(pdMS_TO_TICKS(1000));
 			continue;
 		}
+		seg_ok = 0;
 		esp_wifi_disconnect();
 		wifi_scan_config_t sc = {0};
 		uint16_t n = 24;
@@ -578,11 +599,12 @@ static int linea_S(char *b, size_t n)
 	for (int i = 0; i < N_SERVOS; i++) {
 		mask |= servos[i].activo ? (1 << i) : 0;
 	}
-	return snprintf(b, n, "S,%lld,%d,%.0f,%d,%.0f,%d,%d,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f\n",
+	return snprintf(b, n, "S,%lld,%d,%.0f,%d,%.0f,%d,%d,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%d,%d,%d,%d\n",
 	                (long long)(esp_timer_get_time() / 1000), wifi_rssi, cap * 100, wd_ms, vel_servo_dps, imu_ok ? 1 : 0, mask,
 	                servos[0].objetivo_deg, servos[1].objetivo_deg, servos[2].objetivo_deg, servos[3].objetivo_deg,
 	                servos[0].min_deg, servos[0].max_deg, servos[1].min_deg, servos[1].max_deg,
-	                servos[2].min_deg, servos[2].max_deg, servos[3].min_deg, servos[3].max_deg);
+	                servos[2].min_deg, servos[2].max_deg, servos[3].min_deg, servos[3].max_deg,
+	                R[0].pol, R[1].pol, R[2].pol, R[3].pol);
 }
 
 static void tarea_telemetria(void *arg)
@@ -625,6 +647,8 @@ static void info(bool udp)
 	resp(udp, "INFO %s wifi=%s ip=%s rssi=%d imu=%s who=0x%02x ruido_cal=%.3f cap=%.0f%% wd=%d ms vel_servo=%.0f\n", VERSION_FW,
 	     wifi_ok ? wifi_ssid : "SIN WIFI", wifi_ip, wifi_rssi, imu_ok ? "ok" : "NO RESPONDE", imu_who, cal_ruido, cap * 100,
 	     wd_ms, vel_servo_dps);
+	const esp_partition_t *corriendo = esp_ota_get_running_partition();
+	resp(udp, "INFO particion=%s ota_puerto=%d\n", corriendo ? corriendo->label : "?", PUERTO_OTA);
 	for (int i = 0; i < 3; i++) {
 		resp(udp, "INFO sonar %s validas=%lu perdidas=%lu\n", S[i].nombre, (unsigned long)S[i].validas, (unsigned long)S[i].perdidas);
 	}
@@ -823,6 +847,100 @@ static void tarea_udp(void *arg)
 	}
 }
 
+/* ---------------- actualizacion por Wi-Fi (OTA): POST /ota con el .bin ---------------- */
+static esp_err_t ota_error(httpd_req_t *req, httpd_err_code_t codigo, const char *txt)
+{
+	printf("OTA: rechazado: %s\n", txt);
+	httpd_resp_send_err(req, codigo, txt);
+	return ESP_FAIL;
+}
+
+static esp_err_t ota_post(httpd_req_t *req)
+{
+	char tok[40] = {0};
+	if (httpd_req_get_hdr_value_str(req, "X-Token", tok, sizeof(tok)) != ESP_OK || strcmp(tok, OTA_TOKEN) != 0) {
+		return ota_error(req, HTTPD_401_UNAUTHORIZED, "clave (X-Token) incorrecta");
+	}
+	size_t total = req->content_len;
+	if (total < 100000 || total > 0x1F0000) {
+		return ota_error(req, HTTPD_400_BAD_REQUEST, "tamano de imagen no valido");
+	}
+	const esp_partition_t *destino = esp_ota_get_next_update_partition(NULL);
+	if (!destino) {
+		return ota_error(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no hay particion para actualizar");
+	}
+	ruedas_frenar();                                         /* el robot tiene que estar quieto */
+
+	/* La primera parte (512 bytes) trae la cabecera: se revisa antes de tocar la flash */
+	char buf[1024];
+	size_t n_cab = 0;
+	int esperas = 0;
+	while (n_cab < 512) {
+		int n = httpd_req_recv(req, buf + n_cab, 512 - n_cab);
+		if (n == HTTPD_SOCK_ERR_TIMEOUT && ++esperas < 5) {
+			continue;
+		}
+		if (n <= 0) {
+			return ota_error(req, HTTPD_408_REQ_TIMEOUT, "se corto la transferencia");
+		}
+		n_cab += n;
+	}
+	const esp_image_header_t *ih = (const esp_image_header_t *)buf;
+	const esp_app_desc_t *ad = (const esp_app_desc_t *)(buf + sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t));
+	if (ih->magic != ESP_IMAGE_HEADER_MAGIC || ih->chip_id != ESP_CHIP_ID_ESP32S3 || ad->magic_word != ESP_APP_DESC_MAGIC_WORD ||
+	    strcmp(ad->project_name, "s3_remoto") != 0) {
+		return ota_error(req, HTTPD_400_BAD_REQUEST, "esa imagen no es del firmware s3_remoto para ESP32-S3");
+	}
+	printf("OTA: recibiendo %s %s (%u bytes) -> %s\n", ad->project_name, ad->version, (unsigned)total, destino->label);
+
+	esp_ota_handle_t h = 0;
+	if (esp_ota_begin(destino, OTA_WITH_SEQUENTIAL_WRITES, &h) != ESP_OK || esp_ota_write(h, buf, n_cab) != ESP_OK) {
+		return ota_error(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no se pudo empezar a escribir");
+	}
+	size_t recibido = n_cab;
+	esperas = 0;
+	while (recibido < total) {
+		int n = httpd_req_recv(req, buf, (total - recibido) < sizeof(buf) ? (total - recibido) : sizeof(buf));
+		if (n == HTTPD_SOCK_ERR_TIMEOUT && ++esperas < 5) {
+			continue;
+		}
+		if (n <= 0 || esp_ota_write(h, buf, n) != ESP_OK) {
+			esp_ota_abort(h);
+			return ota_error(req, HTTPD_500_INTERNAL_SERVER_ERROR, "fallo la escritura: no se cambio nada");
+		}
+		esperas = 0;
+		recibido += n;
+	}
+	if (esp_ota_end(h) != ESP_OK) {                          /* verifica el SHA256 de la imagen */
+		return ota_error(req, HTTPD_400_BAD_REQUEST, "imagen corrupta: no se cambio nada");
+	}
+	if (esp_ota_set_boot_partition(destino) != ESP_OK) {
+		return ota_error(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no se pudo elegir la particion nueva");
+	}
+	printf("OTA: listo, reiniciando\n");
+	httpd_resp_sendstr(req, "OK reiniciando\n");
+	vTaskDelay(pdMS_TO_TICKS(800));
+	esp_restart();
+	return ESP_OK;
+}
+
+static void ota_iniciar(void)
+{
+	httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+	cfg.server_port = PUERTO_OTA;
+	cfg.stack_size = 8192;
+	cfg.max_open_sockets = 2;
+	cfg.lru_purge_enable = true;
+	cfg.recv_wait_timeout = 10;
+	httpd_handle_t srv = NULL;
+	httpd_uri_t uri = {.uri = "/ota", .method = HTTP_POST, .handler = ota_post};
+	if (httpd_start(&srv, &cfg) == ESP_OK) {
+		httpd_register_uri_handler(srv, &uri);
+	} else {
+		printf("OTA: no pude abrir el puerto %d\n", PUERTO_OTA);
+	}
+}
+
 void app_main(void)
 {
 	ruedas_init();
@@ -831,6 +949,7 @@ void app_main(void)
 	ESP_ERROR_CHECK(uart_driver_install(UART_NUM_0, 1024, 0, 0, NULL, 0));
 	t_orden_us = esp_timer_get_time();
 	wifi_iniciar();
+	ota_iniciar();
 
 	/* printf/snprintf con floats gasta varios KB de pila: se deja margen (la S3 tiene RAM de sobra) */
 	xTaskCreate(tarea_control, "control", 6144, NULL, 6, NULL);

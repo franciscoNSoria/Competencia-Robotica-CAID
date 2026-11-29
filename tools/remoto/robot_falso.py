@@ -5,9 +5,12 @@ Robot de mentira: habla el mismo protocolo UDP que firmware/s3_remoto, para prob
     python3 tools/remoto/robot_falso.py                       # escucha en el puerto 4210
     python3 tools/remoto/panel_remoto.py --robot 127.0.0.1    # en otra terminal
 
-Simula: ruedas (los flancos/s salen de la potencia), un IMU con ruido, un sonar frontal que se acerca a una pared al avanzar,
-servos, el perro guardian de 500 ms y el tope de potencia. NO es un modelo del robot real: es solo para probar los programas.
+Simula: ruedas (los flancos/s salen de la potencia, y cada rueda arranca recien a su propio % de PWM, como las reales), un IMU con
+ruido, un sonar frontal que se acerca a una pared al avanzar, servos con limites, el sentido de cada rueda, el perro guardian de
+500 ms, el tope de potencia y la actualizacion por Wi-Fi (POST /ota en el puerto 8032, clave "caid").
+NO es un modelo del robot real: es solo para probar los programas.
 """
+import http.server
 import math
 import random
 import socket
@@ -15,6 +18,9 @@ import threading
 import time
 
 PUERTO = 4210
+PUERTO_OTA = 8032
+VERSION = 's3_remoto 0.3.0 FALSO'
+UMBRAL_ARRANQUE = [60.0, 66.0, 72.0, 80.0]      # % de PWM al que arranca cada rueda (FL FR RL RR); se detiene ~8 % mas abajo
 SERVOS = {'base': [0, 180, 95], 'hombro': [10, 125, 60], 'codo': [80, 200, 180], 'pinza': [100, 180, 150]}
 TOPES = {'base': 180.0, 'hombro': 180.0, 'codo': 200.0, 'pinza': 180.0}
 
@@ -37,6 +43,9 @@ class Falso:
         self.act = {n: False for n in SERVOS}
         self.ang = {n: float(v[2]) for n, v in SERVOS.items()}
         self.lim = {n: [float(v[0]), float(v[1])] for n, v in SERVOS.items()}      # limites vigentes (los cambia "lim")
+        self.mueve = [False] * 4          # cada rueda necesita pasar su umbral para arrancar (y baja un poco menos para frenar)
+        self.version = VERSION
+        self.sordo_hasta = 0.0            # mientras "reinicia" (despues de una actualizacion) no contesta
         self.t0 = time.time()
 
     def resp(self, txt, de=None):
@@ -51,7 +60,7 @@ class Falso:
         c = p[0]
         try:
             if c == 'hola':
-                self.resp('HOLA s3_remoto FALSO\n', de)
+                self.resp(f'HOLA {self.version}\n', de)
             elif c == 'ping':
                 self.resp(f'PONG {p[1]}\n', de)
             elif c == 'd':
@@ -115,9 +124,15 @@ class Falso:
         for i in range(4):
             paso = 80 * dt
             self.p[i] += max(-paso, min(paso, self.obj[i] - self.p[i]))
-        eps = [abs(v) * 3.0 for v in self.p]
         for i in range(4):
-            self.enc[i] += math.copysign(eps[i] * dt, self.p[i] * self.pol[i]) if self.p[i] else 0
+            a = abs(self.p[i])
+            if a >= UMBRAL_ARRANQUE[i]:
+                self.mueve[i] = True
+            elif a < UMBRAL_ARRANQUE[i] - 8:
+                self.mueve[i] = False
+        eps = [abs(v) * 3.0 if m else 0.0 for v, m in zip(self.p, self.mueve)]
+        for i in range(4):
+            self.enc[i] += math.copysign(eps[i] * dt, self.p[i] * self.pol[i]) if eps[i] else 0
         izq, der = (self.p[0] + self.p[2]) / 2, (self.p[1] + self.p[3]) / 2
         self.yaw += (der - izq) * 0.9 * dt * -1          # der mas rapida que izq = gira a la izquierda (antihorario +)
         self.x += (izq + der) / 2 * 0.002 * dt * 50
@@ -137,17 +152,57 @@ class Falso:
         mask = sum((1 << i) for i, n in enumerate(SERVOS) if self.act[n])
         return (f'S,{int((time.time() - self.t0) * 1000)},-55,{self.cap:.0f},{self.wd},{self.vel:.0f},1,{mask},' +
                 ','.join(f'{self.ang[n]:.1f}' for n in SERVOS) + ',' +
-                ','.join(f'{v:.1f}' for n in SERVOS for v in self.lim[n]) + '\n')
+                ','.join(f'{v:.1f}' for n in SERVOS for v in self.lim[n]) + ',' +
+                ','.join(str(v) for v in self.pol) + '\n')
+
+    def reiniciar(self):
+        """Como despues de una actualizacion: vuelve a los valores de fabrica y tarda un rato en contestar."""
+        self.version = VERSION + ' (OTA)'
+        self.act = {n: False for n in SERVOS}
+        self.lim = {n: [float(v[0]), float(v[1])] for n, v in SERVOS.items()}
+        self.pol = [1] * 4
+        self.cap = 60.0
+        self.obj = [0.0] * 4
+        self.cliente = None
+        self.sordo_hasta = time.time() + 2.5
+
+    def servidor_ota(self):
+        falso = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                n = int(self.headers.get('Content-Length') or 0)
+                if self.path != '/ota' or self.headers.get('X-Token') != 'caid':
+                    self.send_error(401, 'clave (X-Token) incorrecta')
+                    return
+                cuerpo = self.rfile.read(n)
+                if n < 100000 or cuerpo[:1] != b'\xe9':
+                    self.send_error(400, 'esa imagen no es del firmware s3_remoto para ESP32-S3')
+                    return
+                self.send_response(200)
+                self.send_header('Content-Length', '15')
+                self.end_headers()
+                self.wfile.write(b'OK reiniciando\n')
+                print(f'OTA: recibidos {n} bytes, "reiniciando"')
+                falso.reiniciar()
+
+        srv = http.server.ThreadingHTTPServer(('', PUERTO_OTA), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
 
     def run(self):
-        print(f'Robot falso escuchando en UDP {PUERTO}')
+        print(f'Robot falso escuchando en UDP {PUERTO} y OTA en TCP {PUERTO_OTA}')
+        self.servidor_ota()
         ant = ult_t = ult_s = time.time()
         while True:
             try:
                 datos, de = self.s.recvfrom(256)
-                self.cliente, self.t_cliente = de, time.time()
-                for linea in datos.decode(errors='replace').splitlines():
-                    self.comando(linea.strip(), de)
+                if time.time() >= self.sordo_hasta:
+                    self.cliente, self.t_cliente = de, time.time()
+                    for linea in datos.decode(errors='replace').splitlines():
+                        self.comando(linea.strip(), de)
             except socket.timeout:
                 pass
             ahora = time.time()

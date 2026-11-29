@@ -12,6 +12,8 @@ Manejás el robot con el teclado desde el navegador, ves todos los sensores en v
 | `firmware/s3_remoto/` | Firmware de la ESP32-S3. Se flashea una vez por USB, antes de ponerla en el auto |
 | `tools/remoto/panel_remoto.py` + `panel_remoto.html` | El panel (corre en la PC) |
 | `tools/remoto/robot_falso.py` | Robot de mentira para probar el panel sin el auto |
+| `tools/remoto/ota.py` | Actualiza el firmware de la S3 por Wi-Fi, sin sacarla del auto |
+| `tools/remoto/test_panel.py` | Prueba automática del panel contra el robot y la cámara falsos |
 | `firmware/banco/robot_4ruedas/placa.h` | Los pines de la placa (una sola fuente de verdad) |
 
 ## 1. Flashear la ESP32-S3 (en el banco, FUERA del auto)
@@ -88,7 +90,10 @@ En la tarjeta **Brazo**, cada servo tiene una casilla **activo**, un deslizador 
 ## 5. Primera prueba (con las ruedas en el aire)
 
 1. Bajá el **Tope robot** a 30 %. Apretá ▲ un instante: **las 4 ruedas deben girar hacia adelante**.
-   Si alguna gira al revés, apretá su botón en "Invertir sentido" (FL, FR, RL o RR).
+   Si alguna gira al revés, apretá su botón en "Invertir sentido" (FL, FR, RL o RR). Más cómodo: **Asistente de sentido** (tarjeta
+   «Ruedas — sentido y arranque»): pulsa cada rueda 1 s, vos decís si giró hacia adelante y, si no, la invierte. Al final, **Guardar
+   configuración de ruedas**.
+   Síntoma típico de un lado invertido: con ▲ el auto gira en el lugar y con ◀ / ▶ avanza.
 2. Los números de "Ruedas — encoders" deben subir en las 4 ruedas. Si una queda en 0, el encoder de esa rueda no cuenta (cableado).
 3. Sonares: poné la mano adelante, a la derecha y a la izquierda: cada barra debe reaccionar.
 4. IMU: con el auto quieto apretá **Calibrar IMU**. Girá el auto a mano 90° a la izquierda: el rumbo tiene que marcar cerca de +90°.
@@ -106,6 +111,34 @@ En la tarjeta **Brazo**, cada servo tiene una casilla **activo**, un deslizador 
 Elegí el tipo (recta, giro90, giro180, enderezar, frenado, libre), apretá **Grabar**, hacé la prueba y **Parar**.
 Cada grabación es un CSV con todos los sensores y lo que mandaste (`cmd_izq`, `cmd_der` y la orden de cada rueda `cmd_FL`…`cmd_RR`, en %), en `~/caid_datos/remoto/` (cambiar con `--datos`).
 **Marca** pone una anotación en la fila actual (por ejemplo "empieza el giro"). **★ Guardar como buena** copia esa prueba a `~/caid_datos/remoto/buenas/`.
+
+## 8. Ajustes de la cámara (espejo, volteo, brillo...)
+En la tarjeta **Cámara**, bajo el video: **Espejar** (izquierda↔derecha), **Voltear** (arriba↔abajo), brillo, contraste, saturación,
+calidad JPEG y resolución. Se aplican al instante en la cámara. **Guardar configuración** los deja en `~/caid/config/camara_ajustes.json`,
+y el panel se los vuelve a mandar a la cámara cada vez que ella se reinicia. La IP de la cámara es `192.168.0.50` (la de su
+`secrets.h`); otra: `--camara IP`. Ojo: es un archivo aparte del bloque `camara:` de `colores.yaml` del paquete `caid_vision`.
+
+## 9. Prueba de arranque de las ruedas
+Tarjeta **Ruedas — sentido y arranque**. Con **las ruedas en el aire** y tildado «Las ruedas están en el aire», **Probar arranque**
+sube el PWM de cada rueda de a poco y, con el encoder, mide desde qué % empieza a girar y por debajo de cuál se detiene. Mientras
+dura, el tope de potencia del robot sube a 100 % y después se restaura. Con «Curva completa» queda además el gráfico de flancos/s
+contra PWM (sirve para calibrar el simulador). PARAR (o la barra espaciadora) la cancela. Cada corrida queda en
+`~/caid_datos/remoto/arranque_*.json`, y **Guardar configuración de ruedas** deja el último resultado en
+`~/caid/config/ruedas_calibracion.json`.
+
+## 10. Actualizar el firmware por Wi-Fi (OTA)
+La **primera vez** hay que flashear por USB (la tabla de particiones tiene dos copias de la app). Después, sin sacar la placa del auto:
+```bash
+# 1) compilar (terminal con ESP-IDF, sin ROS)
+cd ~/Competencia-Robotica-CAID/firmware/s3_remoto && idf.py build
+# 2) enviarlo (en cualquier terminal)
+cd ~/Competencia-Robotica-CAID && python3 tools/remoto/ota.py          # o el botón «Actualizar por Wi-Fi» del panel
+```
+- **El brazo queda suelto al reiniciar**: sostenelo o ponelo en reposo antes.
+- El robot revisa que la imagen sea de `s3_remoto` y de ESP32-S3 y verifica su SHA256; si algo falla no cambia nada.
+- Si el firmware nuevo no logra conectarse al Wi-Fi y vivir 10 s, al reiniciar el robot (apagar y prender) vuelve al anterior.
+- La clave es `OTA_TOKEN` de `secrets.h` (por defecto `caid`). Puerto 8032.
+- Los límites de los servos y el sentido de las ruedas no se pierden: el panel se los vuelve a mandar.
 
 ## Si algo no anda
 
