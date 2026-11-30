@@ -19,6 +19,8 @@ Publica:
                                 (/nav/estado) o, si no se sabe, de la más cercana. Solo se
                                 publica cuando hay giro: sin flecha que seguir, no sale nada
   /vision/cubo/<color> (Point)  x,y = centro en px, z = area           (como antes)
+                                Cada cubo de /vision/detecciones trae además 'distancia' (m),
+                                del alto de su caja y los 20 mm del reglamento (medir_cubo)
   /vision/flecha       (String) "color,direccion,angulo,tamaño" de cada flecha anotada
                                 (validador.py): de lejos solo se ve; a distancia_decision o menos
                                 queda anotada para siempre, y su dirección y tamaño (P3 / P2 / P1)
@@ -30,6 +32,8 @@ import json
 import math
 import os
 from pathlib import Path
+import sys
+import threading
 import time
 
 from ament_index_python.packages import get_package_share_directory
@@ -37,11 +41,12 @@ from caid_vision import detector
 from caid_vision import yolo
 from caid_vision.config_util import cargar_yaml, rangos_desde_yaml
 from caid_vision.detector import detectar
-from caid_vision.validador import medir_flecha, ValidadorFlechas
+from caid_vision.validador import medir_cubo, medir_flecha, ValidadorFlechas
 import cv2
 from cv_bridge import CvBridge
 from geometry_msgs.msg import Point
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage, Image
@@ -81,6 +86,9 @@ class Vision(Node):
         self.declare_parameter('vigencia_giro_s', 2.0)       # fija y sin verla: deja de mandar
         # fx para medir la distancia: 0 = el de la calibración de lente (si hay) o FOV de 60°
         self.declare_parameter('fx', 0.0)
+        # Base de la punta de las flechas (m): 0.029 en el reglamento. Las de práctica pueden
+        # medir distinto: se calibra con una flecha a 30 y 50 cm (alto de la caja x distancia / fx)
+        self.declare_parameter('ancho_punta', 0.029)
         self.declare_parameter('calibracion', '')
         self.declare_parameter('debug', True)
         self.declare_parameter('colores', '')
@@ -125,7 +133,28 @@ class Vision(Node):
         self.cargar_colores()
         self.yolo = None
         self.ms_yolo = None       # tiempo del modelo en el último cuadro (ms)
+        self.yolo_desde = None    # hora de inicio de la inferencia en curso (None = ninguna)
         self.cargar_yolo()
+        if self.yolo is not None:
+            threading.Thread(target=self.vigilar_yolo, daemon=True).start()
+
+    def vigilar_yolo(self, limite_s=3.0):
+        """
+        Si una inferencia de YOLO no vuelve en limite_s, termina el proceso.
+
+        A veces el driver del NPU no devuelve nunca la inferencia (visto al cortar el launch y con
+        otro proceso usando el NPU): el nodo quedaba colgado, sin publicar y sin morir ni con
+        SIGTERM. Así muere con error, el launch lo muestra y lo vuelve a levantar (respawn).
+        """
+        while True:
+            time.sleep(0.5)
+            t = self.yolo_desde
+            if t is not None and time.time() - t > limite_s:
+                self.get_logger().fatal(f'YOLO no respondió en {limite_s:.0f} s (NPU trabado): '
+                                        'cierro el nodo para que el launch lo reinicie')
+                sys.stdout.flush()
+                sys.stderr.flush()
+                os._exit(1)
 
     def buscar_modelo(self):
         """Ruta a best.xml: el parámetro, o tools/modelo/best_openvino_model/ subiendo carpetas."""
@@ -193,11 +222,16 @@ class Vision(Node):
         det = detectar(img)
         if self.yolo is not None:
             self.yolo.conf = float(self.get_parameter('yolo_conf').value)
-            t = time.time()
+            t = self.yolo_desde = time.time()
             dets = self.yolo.detectar(img)
+            self.yolo_desde = None
             self.ms_yolo = (time.time() - t) * 1000
             det = yolo.combinar(img, det, dets, int(self.get_parameter('yolo_punta_kp').value))
         det['stamp'] = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        fx = self.fx(img.shape[1])
+        for c in det['cubos']:
+            d = medir_cubo(c, fx)
+            c['distancia'] = round(d, 3) if d is not None else None
         self.pub_det.publish(String(data=json.dumps(det)))
         for c in det['cubos']:
             x, y, w, h = c['caja']
@@ -267,8 +301,8 @@ class Vision(Node):
             for c in det[clave]:
                 x, y, w, h = c['caja']
                 cv2.rectangle(img, (x, y), (x + w, y + h), blanco, 2)
-                conf = f" {c['conf']:.2f}" if 'conf' in c else ''
-                cv2.putText(img, f"{clave[:-1]} {c['color']}{conf}", (x, y - 5),
+                dist = f" {c['distancia']:.2f} m" if c.get('distancia') is not None else ''
+                cv2.putText(img, f"{clave[:-1]} {c['color']}{dist}", (x, y - 5),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.5, blanco, 1)
         for u, v in det['zonas'][::5]:
             cv2.circle(img, (int(u), int(v)), 1, (0, 255, 255), -1)
@@ -315,7 +349,8 @@ class Vision(Node):
         """Mide cada flecha, vota solo las que están cerca y publica las anotadas."""
         fx = self.fx(ancho_img)
         lim = self.get_parameter('distancia_decision').value
-        self.medidas = [medir_flecha(f, fx) for f in flechas]
+        ancho = float(self.get_parameter('ancho_punta').value)
+        self.medidas = [medir_flecha(f, fx, ancho) for f in flechas]
         entradas = []
         for f, (dist, _, tam) in zip(flechas, self.medidas):
             cerca = dist is not None and dist <= lim
@@ -352,7 +387,14 @@ def main():
     node = Vision()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
-    node.destroy_node()
-    rclpy.try_shutdown()
+    finally:
+        node.destroy_node()
+        rclpy.try_shutdown()
+        # Salir sin la limpieza final de Python: con YOLO (OpenVINO en el NPU), al cerrar desde
+        # ros2 launch el proceso quedaba colgado en un lock y no moría ni con SIGTERM; el
+        # siguiente launch convivía con ese nodo viejo y el visor mezclaba los cuadros de los dos.
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(0)

@@ -14,8 +14,10 @@
        description="m: a esta distancia la flecha queda FIJA (no duda más) y sale en /vision/proximo_giro"/>
   <arg name="ventana_flecha" default="10"
        description="la dirección y el tamaño de una flecha son la mayoría de estas últimas lecturas cercanas"/>
-  <arg name="fx" default="0.0"
-       description="px: distancia focal para la distancia a las flechas. 0 = la de calibracion o FOV 60° (por defecto)"/>
+  <arg name="fx" default="685.0"
+       description="px: distancia focal para la distancia a flechas y cubos. 685 = medida el 2026-11-30 con la ESP32-CAM del robot (flecha de 29 mm a 30 y 50 cm, cubo de 20 mm a 48 cm, todo contra la pared). 0 = la de calibracion o FOV 60°"/>
+  <arg name="ancho_punta" default="0.029"
+       description="m: base de la punta de las flechas (reglamento 0.029; las de práctica del equipo también)"/>
   <arg name="detector" default="clasico"
        description="'clasico' = solo OpenCV  |  'yolo' = cubos y flechas con el modelo YOLO (NPU), el resto con OpenCV"/>
   <arg name="modelo_yolo" default=""
@@ -37,7 +39,9 @@
 
   <!-- Vision: publica /vision/cubo/* y /vision/debug/compressed.
        Lee la imagen en JPEG: la cruda (900 KB) pierde cuadros en DDS -->
-  <node pkg="caid_vision" exec="vision_node" name="vision_node" output="screen">
+  <!-- respawn: si YOLO deja trabado el NPU, el nodo se cierra solo y acá se vuelve a levantar -->
+  <node pkg="caid_vision" exec="vision_node" name="vision_node" output="screen"
+        respawn="true" respawn_delay="2.0">
     <param name="imagen_topic" value="/camera/image_raw/compressed"/>
     <param name="colores" value="$(var colores)"/>
     <param name="calibracion" value="$(var calibracion)"/>
@@ -45,6 +49,7 @@
     <param name="distancia_fija" value="$(var distancia_fija)"/>
     <param name="ventana_flecha" value="$(var ventana_flecha)"/>
     <param name="fx" value="$(var fx)"/>
+    <param name="ancho_punta" value="$(var ancho_punta)"/>
     <param name="detector" value="$(var detector)"/>
     <param name="modelo_yolo" value="$(var modelo_yolo)"/>
     <param name="yolo_conf" value="$(var yolo_conf)"/>

@@ -75,7 +75,9 @@ def test_combinar_descarta_lo_que_yolo_no_confirma():
 
 
 def test_flecha_sin_contorno_usa_los_keypoints():
-    img = np.full((480, 640, 3), 128, np.uint8)        # no hay nada rojo
+    # Una barra roja: es del color, pero no tiene forma de flecha medible
+    img = np.full((480, 640, 3), 128, np.uint8)
+    cv2.line(img, (100, 220), (200, 220), (0, 0, 220), 6)
     dets = [{'tipo': 'flecha', 'color': 'rojo', 'conf': 0.7, 'caja': (100, 200, 100, 40),
              'kps': [(100, 220, 0.9), (200, 220, 0.9)]}]
     f = yolo.combinar(img, detectar(img), dets, punta_kp=0)['flechas'][0]
@@ -96,3 +98,28 @@ def test_flecha_fuera_del_rango_de_color_se_mide_por_contraste():
     assert f['medida'] == 'contraste' and len(f['hombros']) == 2
     assert math.cos(math.radians(f['angulo'])) > 0.9   # derecha
     assert medir_flecha(f, 500.0)[0] is not None
+
+
+def test_flecha_gris_que_yolo_toma_por_azul_se_descarta():
+    # Gris azulado oscuro (croma ~12): la forma se mide por contraste, pero no es de color
+    img = np.full((480, 640, 3), (170, 190, 200), np.uint8)
+    flecha = np.array([[100, 230], [180, 230], [180, 210], [220, 240], [180, 270], [180, 250],
+                       [100, 250]], np.int32)
+    cv2.fillPoly(img, [flecha], (110, 100, 98))
+    dets = [{'tipo': 'flecha', 'color': 'azul', 'conf': 0.6, 'caja': (98, 208, 124, 64),
+             'kps': [(220, 240, 0.9), (100, 240, 0.9)]}]
+    assert yolo.combinar(img, detectar(img), dets)['flechas'] == []
+
+
+def test_mismo_cubo_con_dos_colores_queda_el_mas_confiable():
+    s = _salida([(320, 320, 100, 60, 3, 0.70, [(0, 0), (0, 0)]),     # cubo_azul
+                 (321, 320, 100, 61, 5, 0.85, [(0, 0), (0, 0)])])    # cubo_verde, mismo lugar
+    d = yolo.decodificar(s, 1.0, (0, 80), 0.5, (480, 640, 3))
+    assert [(x['tipo'], x['color']) for x in d] == [('cubo', 'verde')]
+
+
+def test_cubo_y_flecha_superpuestos_no_se_pisan():
+    s = _salida([(320, 320, 100, 60, 4, 0.9, [(0, 0), (0, 0)]),      # cubo_rojo
+                 (320, 320, 100, 60, 1, 0.8, [(300, 320), (340, 320)])])   # flecha roja
+    d = yolo.decodificar(s, 1.0, (0, 80), 0.5, (480, 640, 3))
+    assert sorted(x['tipo'] for x in d) == ['cubo', 'flecha']

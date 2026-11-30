@@ -13,8 +13,10 @@ cambian nada:
   - flechas: YOLO dice DÓNDE hay una flecha y de qué color; la geometría (punta, cuello, cola,
     hombros) la mide analizar_flecha() dentro de esa caja, porque de ahí salen la distancia,
     el tamaño P1/P2/P3 y la posición en el laberinto. El contorno sale del color calibrado o,
-    si ese rango no la agarra, del contraste con la pared. Si no se puede medir, sale con los 2
-    keypoints y sin hombros: se ve, pero no vota (validador.medir_flecha da None).
+    si ese rango no la agarra, del contraste con la pared; en ese caso se confirma que sea de
+    color (saturación y tono, color_confirmado): una flecha negra que YOLO tomó por azul se
+    descarta. Si no se puede medir, sale con los 2 keypoints y sin hombros (también con el
+    color confirmado): se ve, pero no vota (validador.medir_flecha da None).
     'medida' dice cómo se midió: 'color', 'contraste' o 'keypoints'.
   - canastos y zonas rojas: los del clásico (el modelo no los conoce).
 Lo que el clásico vio como cubo o flecha y YOLO no confirma, se descarta: ahí están los falsos.
@@ -30,6 +32,14 @@ CLASES = {0: ('flecha', 'azul'), 1: ('flecha', 'rojo'), 2: ('flecha', 'verde'),
 IMGSZ = 640          # el modelo está exportado a 640x640 fijo
 IOU_NMS = 0.7        # el mismo que usa ultralytics por defecto
 MARGEN_CAJA = 0.15   # la caja de YOLO se agranda esto para buscar el contorno de la flecha
+# Cuando la flecha se mide por contraste o por keypoints (sin el rango de color calibrado), se
+# confirma que sea de color: la mitad de sus píxeles con al menos este croma (S * V / 255, la
+# intensidad del color; la saturación sola se infla en lo oscuro) y en el tono de su clase.
+# Medido con la ESP32-CAM: flecha negra ~9 (y tono 116, ¡azulado!), negra con ruido ~15, azul
+# tenue ~32, azul bien iluminada ~91. Sin esto, YOLO a veces toma la negra por azul.
+CROMA_MIN_FLECHA = 20
+FRACCION_COLOR = 0.5
+TONOS = {'azul': ((90, 135),), 'verde': ((35, 90),), 'rojo': ((0, 12), (160, 180))}   # H 0-180
 
 
 def letterbox(img, tam=IMGSZ):
@@ -74,8 +84,10 @@ def decodificar(salida, r, pad, conf_min, forma_img, iou=IOU_NMS):
     y1 = np.clip(cy - h / 2, 0, alto - 1)
     x2 = np.clip(cx + w / 2, 0, ancho - 1)
     y2 = np.clip(cy + h / 2, 0, alto - 1)
-    # NMS por clase: se corre cada clase lejos de las otras para que no se pisen
-    corr = clase * (ancho + alto) * 2
+    # NMS por TIPO (cubo / flecha), no por color: si el mismo cubo sale como azul y como verde
+    # (pasa con un verde agua visto de cerca), queda solo la detección más confiable. Cubos y
+    # flechas se separan corriéndolos lejos para que no se pisen entre ellos.
+    corr = (clase >= 3) * (ancho + alto) * 2
     cajas = np.stack([x1 + corr, y1, x2 - x1, y2 - y1], 1)
     idx = cv2.dnn.NMSBoxes(cajas.tolist(), conf.tolist(), conf_min, iou)
     salida_det = []
@@ -165,29 +177,56 @@ def _mascara_contraste(img, caja):
 
 
 def _flecha_en_mascara(m, esquina):
-    """analizar_flecha() sobre el contorno más grande de la máscara, en coordenadas de imagen."""
+    """
+    analizar_flecha() sobre el contorno más grande de la máscara, en coordenadas de imagen.
+
+    Devuelve (flecha o None, contorno en coordenadas de imagen o None).
+    """
     if m is None:
-        return None
+        return None, None
     cnts, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     if not cnts:
-        return None
+        return None, None
     c = max(cnts, key=cv2.contourArea)
-    f = detector.analizar_flecha(c + np.array([[esquina[0], esquina[1]]]))
+    c = c + np.array([[esquina[0], esquina[1]]])
+    f = detector.analizar_flecha(c)
     if f:
         f['area'] = float(cv2.contourArea(c))
-    return f
+    return f, c
+
+
+def color_confirmado(hsv, mascara, color):
+    """Confirma que la mitad de los píxeles de la máscara tengan color y el tono de la clase."""
+    px = hsv[mascara > 0].astype(np.float32)
+    if not len(px):
+        return False
+    h, croma = px[:, 0], px[:, 1] * px[:, 2] / 255.0
+    en_tono = np.zeros(len(px), bool)
+    for a, b in TONOS[color]:
+        en_tono |= (h >= a) & (h <= b)
+    return float(np.mean(en_tono & (croma >= CROMA_MIN_FLECHA))) >= FRACCION_COLOR
 
 
 def _geometria_flecha(img, hsv, d):
-    """Punta, cuello, cola y hombros: primero por el color calibrado, si no por contraste."""
-    f = _flecha_en_mascara(*_mascara_caja(hsv, d['color'], d['caja']))
+    """
+    Punta, cuello, cola y hombros: primero por el color calibrado, si no por contraste.
+
+    Devuelve (flecha o None, rechazada). rechazada = se encontró la forma pero no es del color
+    de la clase (una flecha negra o gris que YOLO confundió): hay que descartarla.
+    """
+    f, _ = _flecha_en_mascara(*_mascara_caja(hsv, d['color'], d['caja']))
     if f:
         f['medida'] = 'color'
-        return f
-    f = _flecha_en_mascara(*_mascara_contraste(img, d['caja']))
-    if f:
-        f['medida'] = 'contraste'
-    return f
+        return f, False
+    f, c = _flecha_en_mascara(*_mascara_contraste(img, d['caja']))
+    if not f:
+        return None, False
+    m = np.zeros(hsv.shape[:2], np.uint8)
+    cv2.drawContours(m, [c], -1, 255, -1)
+    if not color_confirmado(hsv, m, d['color']):
+        return None, True
+    f['medida'] = 'contraste'
+    return f, False
 
 
 def _flecha_por_keypoints(d, punta_kp):
@@ -221,7 +260,16 @@ def combinar(img, clasico, dets_yolo, punta_kp=0):
             salida['cubos'].append({'color': d['color'], 'caja': (x, y, w, h),
                                     'area': _area_cubo(hsv, d), 'conf': d['conf']})
         else:
-            f = _geometria_flecha(img, hsv, d) or _flecha_por_keypoints(d, punta_kp)
+            f, rechazada = _geometria_flecha(img, hsv, d)
+            if rechazada:
+                continue    # tiene forma de flecha pero no es de color: no es de la competencia
+            if f is None:
+                f = _flecha_por_keypoints(d, punta_kp)
+                m = np.zeros(hsv.shape[:2], np.uint8)
+                cv2.line(m, tuple(int(v) for v in f['cola']), tuple(int(v) for v in f['punta']),
+                         255, 3)
+                if not color_confirmado(hsv, m, d['color']):
+                    continue
             f.update(color=d['color'], conf=d['conf'], caja=(x, y, w, h))
             salida['flechas'].append(f)
     return salida

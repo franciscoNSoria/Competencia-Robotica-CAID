@@ -26,11 +26,15 @@ PUNTA_ANCHO_M = 0.029
 CORTES_CUERPO_MM = (35.0, 67.5)     # entre 20 y 50, y entre 50 y 85
 
 
-def medir_flecha(f, fx):
+def medir_flecha(f, fx, ancho_punta=PUNTA_ANCHO_M):
     """
     Distancia (m), largo del cuerpo (mm) y tamaño ('P3', 'P2', 'P1') de una flecha del detector.
 
-    La distancia sale del ancho de la base de la punta (29 mm) visto en píxeles: hace falta fx.
+    La distancia sale del ancho de la base de la punta (ancho_punta, 29 mm en el reglamento) visto
+    en píxeles: hace falta fx. Si la flecha viene de YOLO (trae 'caja') y está casi horizontal,
+    se usa el ALTO de la caja, que es esa base: medido con la ESP32-CAM a 30 y 50 cm, alto x
+    distancia queda constante (como el cubo), mientras que los hombros del contorno pierden unos
+    píxeles fijos por el desenfoque de las puntas. Si no, los hombros.
     El cuerpo sale de comparar su largo con esa misma base: es una proporción, no depende de la
     distancia ni de la cámara. Devuelve (None, None, None) si la flecha no trae hombros.
     """
@@ -40,11 +44,32 @@ def medir_flecha(f, fx):
     ancho_px = math.dist(*hombros)
     if ancho_px < 1:
         return None, None, None
-    distancia = fx * PUNTA_ANCHO_M / ancho_px
-    cuerpo_mm = math.dist(f['cuello'], f['cola']) / ancho_px * PUNTA_ANCHO_M * 1000
+    caja = f.get('caja')
+    horizontal = abs(math.cos(math.radians(f.get('angulo', 0.0)))) > 0.87   # a menos de 30°
+    if caja and caja[3] >= 2 and horizontal:
+        distancia = fx * ancho_punta / caja[3]
+    else:
+        distancia = fx * ancho_punta / ancho_px
+    cuerpo_mm = math.dist(f['cuello'], f['cola']) / ancho_px * ancho_punta * 1000
     tamano = 'P3' if cuerpo_mm < CORTES_CUERPO_MM[0] else (
         'P2' if cuerpo_mm < CORTES_CUERPO_MM[1] else 'P1')
     return distancia, cuerpo_mm, tamano
+
+
+CUBO_LADO_M = 0.020   # reglamento: cubos de 20 mm de lado
+
+
+def medir_cubo(c, fx):
+    """
+    Distancia (m) a un cubo del detector, o None.
+
+    Sale del ALTO de su caja: girado sobre su eje vertical el cubo se ve hasta 1,41 veces más
+    ancho, pero igual de alto. Mismo principio que medir_flecha: fx * tamaño real / píxeles.
+    """
+    alto_px = c['caja'][3]
+    if alto_px < 2:
+        return None
+    return fx * CUBO_LADO_M / alto_px
 
 
 def mayoria(lecturas):
