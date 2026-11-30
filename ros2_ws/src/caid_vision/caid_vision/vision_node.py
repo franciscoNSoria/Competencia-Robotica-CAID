@@ -1,7 +1,9 @@
 """
 Vision CAID 2026: detecta flechas, cubos, canastos y zonas rojas.
 
-La detección está en detector.py (sin ROS, con pruebas). Este nodo:
+La detección está en detector.py (sin ROS, con pruebas). Con detector:=yolo, los cubos y las
+flechas los confirma el modelo YOLO (yolo.py) y el resto sigue con el clásico; si el modelo u
+OpenVINO no están, avisa y sigue con el clásico. Este nodo:
 Lee:
   colores      (parámetro) YAML de calibrar_colores con los rangos HSV; se recarga solo cuando
                cambia el archivo. Vacío = rangos de detector.py (los de la simulación).
@@ -27,8 +29,12 @@ Publica:
 import json
 import math
 import os
+from pathlib import Path
+import time
 
+from ament_index_python.packages import get_package_share_directory
 from caid_vision import detector
+from caid_vision import yolo
 from caid_vision.config_util import cargar_yaml, rangos_desde_yaml
 from caid_vision.detector import detectar
 from caid_vision.validador import medir_flecha, ValidadorFlechas
@@ -86,6 +92,12 @@ class Vision(Node):
         self.declare_parameter('area_min_cubo', detector.AREA_MIN_CUBO)
         self.declare_parameter('area_min_flecha', detector.AREA_MIN_FLECHA)
         self.declare_parameter('area_min_canasto', detector.AREA_MIN_CANASTO)
+        # YOLO (cubos y flechas). 'clasico' = solo OpenCV, como siempre
+        self.declare_parameter('detector', 'clasico')        # 'clasico' o 'yolo'
+        self.declare_parameter('modelo_yolo', '')            # best.xml; vacío = lo busca solo
+        self.declare_parameter('yolo_dispositivo', 'NPU')    # NPU, CPU, GPU o AUTO
+        self.declare_parameter('yolo_conf', 0.5)             # confianza mínima (0-1)
+        self.declare_parameter('yolo_punta_kp', 0)           # keypoint de la punta (0 o 1)
         self.br = CvBridge()
         topic = self.get_parameter('imagen_topic').value
         tipo = CompressedImage if topic.endswith('/compressed') else Image
@@ -111,6 +123,42 @@ class Vision(Node):
         self.mtime_colores = None
         self.create_timer(1.0, self.cargar_colores)
         self.cargar_colores()
+        self.yolo = None
+        self.ms_yolo = None       # tiempo del modelo en el último cuadro (ms)
+        self.cargar_yolo()
+
+    def buscar_modelo(self):
+        """Ruta a best.xml: el parámetro, o tools/modelo/best_openvino_model/ subiendo carpetas."""
+        ruta = self.get_parameter('modelo_yolo').value
+        if ruta:
+            return ruta
+        rel = Path('tools/modelo/best_openvino_model/best.xml')
+        for base in Path(get_package_share_directory('caid_vision')).resolve().parents:
+            if (base / rel).is_file():
+                return str(base / rel)
+        return ''
+
+    def cargar_yolo(self):
+        """Si detector:=yolo, carga el modelo. Si no se puede, sigue con el clásico."""
+        if self.get_parameter('detector').value != 'yolo':
+            self.get_logger().info('Detector: clásico (OpenCV)')
+            return
+        ruta = self.buscar_modelo()
+        if not ruta or not os.path.isfile(ruta):
+            self.get_logger().error(f'No encuentro el modelo YOLO ({ruta or "best.xml"}): sigo '
+                                    'con el clásico. Pasalo con modelo_yolo:=.../best.xml')
+            return
+        g = self.get_parameter
+        cache = os.path.join(os.path.dirname(os.path.dirname(ruta)), 'cache_openvino')
+        try:
+            t = time.time()
+            self.yolo = yolo.ModeloYolo(ruta, g('yolo_dispositivo').value,
+                                        float(g('yolo_conf').value), cache)
+        except Exception as e:   # sin openvino, sin NPU, modelo roto...
+            self.get_logger().error(f'No pude cargar YOLO ({e}): sigo con el clásico')
+            return
+        self.get_logger().info(f'Detector: YOLO en {self.yolo.dispositivo} ({ruta}, '
+                               f'{time.time() - t:.1f} s) + clásico para canastos y zonas')
 
     def cargar_colores(self):
         """Lee colores.yaml si es la primera vez o si cambió (calibrar_colores lo reescribe)."""
@@ -143,6 +191,12 @@ class Vision(Node):
             img = self.br.imgmsg_to_cv2(msg, 'bgr8')
         self.aplicar_filtros()
         det = detectar(img)
+        if self.yolo is not None:
+            self.yolo.conf = float(self.get_parameter('yolo_conf').value)
+            t = time.time()
+            dets = self.yolo.detectar(img)
+            self.ms_yolo = (time.time() - t) * 1000
+            det = yolo.combinar(img, det, dets, int(self.get_parameter('yolo_punta_kp').value))
         det['stamp'] = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
         self.pub_det.publish(String(data=json.dumps(det)))
         for c in det['cubos']:
@@ -213,10 +267,14 @@ class Vision(Node):
             for c in det[clave]:
                 x, y, w, h = c['caja']
                 cv2.rectangle(img, (x, y), (x + w, y + h), blanco, 2)
-                cv2.putText(img, f"{clave[:-1]} {c['color']}", (x, y - 5),
+                conf = f" {c['conf']:.2f}" if 'conf' in c else ''
+                cv2.putText(img, f"{clave[:-1]} {c['color']}{conf}", (x, y - 5),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.5, blanco, 1)
         for u, v in det['zonas'][::5]:
             cv2.circle(img, (int(u), int(v)), 1, (0, 255, 255), -1)
+        if self.yolo is not None and self.ms_yolo is not None:
+            cv2.putText(img, f'YOLO {self.yolo.dispositivo} {self.ms_yolo:.0f} ms',
+                        (img.shape[1] - 190, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.5, blanco, 1)
 
     def fx(self, ancho_img):
         """Distancia focal en px para este ancho: parámetro, lente calibrada o FOV 60°."""

@@ -16,6 +16,12 @@
        description="la dirección y el tamaño de una flecha son la mayoría de estas últimas lecturas cercanas"/>
   <arg name="fx" default="0.0"
        description="px: distancia focal para la distancia a las flechas. 0 = la de calibracion o FOV 60° (por defecto)"/>
+  <arg name="detector" default="clasico"
+       description="'clasico' = solo OpenCV  |  'yolo' = cubos y flechas con el modelo YOLO (NPU), el resto con OpenCV"/>
+  <arg name="modelo_yolo" default=""
+       description="best.xml del modelo OpenVINO. Vacío = busca tools/modelo/best_openvino_model/best.xml"/>
+  <arg name="yolo_conf" default="0.5"
+       description="confianza mínima de YOLO (0-1)"/>
   <arg name="visor" default="false"
        description="true abre la ventana del visor (detecciones, fps y retraso)"/>
   <arg name="esp32_falsa" default="true"
@@ -39,6 +45,9 @@
     <param name="distancia_fija" value="$(var distancia_fija)"/>
     <param name="ventana_flecha" value="$(var ventana_flecha)"/>
     <param name="fx" value="$(var fx)"/>
+    <param name="detector" value="$(var detector)"/>
+    <param name="modelo_yolo" value="$(var modelo_yolo)"/>
+    <param name="yolo_conf" value="$(var yolo_conf)"/>
   </node>
 
   <!-- Visor: ventana con las detecciones, fps y retraso. Solo si visor:=true (necesita pantalla) -->

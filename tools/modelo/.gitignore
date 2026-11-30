@@ -1,0 +1,5 @@
+*.pt
+captura_*.jpg
+.venv/
+best_openvino_model/
+cache_openvino/
