@@ -141,7 +141,8 @@ class Pasillos(Node):
             'cubo_cerca': 0.40,         # m (de la cámara): más cerca y centrado, carga
             'cubo_cargable': 0.60,      # m: frenado por una pared con el cubo más lejos, no carga
             'dist_alinear': 0.60,       # m: (maniobra S, ya no se usa)
-            'ang_max_cubo': 15.0,       # grados: tope de la desviación al ir hacia el cubo
+            'ang_max_cubo': 20.0,       # grados: tope de la desviación al ir hacia el cubo
+            'ang_final_cubo': 20.0,     # grados: tope en el último tramo (baja al acercarse)
             'dist_final': 0.35,         # m (cámara): de acá al cubo, derecho por el pasillo
             'tol_lateral': 0.06,        # m: corrido menos que esto, no hace la S (lo centra la
             #                             cámara en el tramo final, más suave)
@@ -569,9 +570,10 @@ class Pasillos(Node):
 
     def tick_final(self):
         """
-        Derecho hasta quedar a frente_cubo (sonar) del cubo, centrándolo con la cámara.
+        Último tramo hasta quedar a frente_cubo (sonar) del cubo, centrándolo.
 
-        El rumbo del pasillo manda; la cámara solo corrige un poco para que quede centrado.
+        Apunta a la línea del cubo con un ángulo que se achica al acercarse: llega centrado y
+        casi alineado con el pasillo.
         """
         c = self.cfg
         visto = self.cubo is not None and time.time() - self.cubo[0] <= 0.5
@@ -586,15 +588,24 @@ class Pasillos(Node):
             self.en_maniobra = False
             self.cambiar('CARGAR')
             return
-        w = self.w_rumbo(self.rumbo_pasillo)
+        objetivo = 0.0
         if visto:
-            w += -c['k_cubo_final'] * self.cubo[2]            # cubo a la derecha: girar a la der.
+            # Sigue corrigiendo el costado: apunta a la línea del cubo con un ángulo que se
+            # achica al acercarse (tope ang_final_cubo, que también baja con la distancia), así
+            # llega centrado y casi derecho. Antes se enderezaba y arrastraba el corrimiento.
+            _, dist, _, lat = self.cubo
+            phi = ang_dif(self.pose[2], self.rumbo_pasillo)
+            lateral = lat * math.cos(phi) + dist * math.sin(phi) - c['offset_brazo']
+            falta = max(dist * math.cos(phi) - 0.10, 0.08)
+            tope = math.radians(c['ang_final_cubo']) * min(1.0, dist / 0.35)
+            objetivo = max(-tope, min(tope, math.atan2(lateral, falta)))
+        w = self.w_rumbo(self.rumbo_pasillo + objetivo)
         # la cámara nunca lo lleva contra una pared: un costado muy cerca, se aleja
         if self.dist('izquierda') < c['lado_min_s']:
             w = -0.4
         elif self.dist('derecha') < c['lado_min_s']:
             w = 0.4
-        self.mover(c['vel_lenta'] * 0.7, limitar(w, 0.4))
+        self.mover(c['vel_lenta'] * 0.7, limitar(w, 0.6))
 
     def decidir(self):
         c = self.cfg
