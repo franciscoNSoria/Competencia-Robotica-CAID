@@ -29,6 +29,7 @@ setup(
     entry_points={
         'console_scripts': [
             'explorador = caid_navigation.explorador:main',
+            'navegador_pasillos = caid_navigation.pasillos_node:main',
             'cubo_simulado = caid_navigation.cubo_simulado:main',
             'carga_simulada = caid_navigation.carga_simulada:main',
         ],

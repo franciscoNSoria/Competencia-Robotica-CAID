@@ -1,0 +1,83 @@
+<launch>
+  <!-- ROBOT REAL completo: cámara + visión (YOLO) + puente con la S3 + navegador + carga sin brazo.
+       Navegador: por pasillos (laberinto de segmentos de largo variable). celdas:=true usa el
+       explorador por grilla de la simulación.
+       El robot queda FRENADO al lanzar. Arranca con:
+         ros2 topic pub -1 /robot/arrancar std_msgs/msg/Empty
+       y se frena en cualquier momento con:
+         ros2 topic pub -1 /robot/parar std_msgs/msg/Empty
+       Cerrar antes el panel remoto (tools/remoto): la S3 atiende a uno solo. -->
+
+  <arg name="fuente" default="http://192.168.0.50:81/stream" description="stream de la ESP32-CAM"/>
+  <arg name="visor" default="true" description="ventana con lo que ve la cámara"/>
+  <arg name="detector" default="yolo" description="'yolo' o 'clasico'"/>
+  <arg name="robot_ip" default="" description="IP de la S3; vacío = la busca sola"/>
+  <arg name="tam_celda" default="0.675" description="m: de pared a pared (medido: 67-68 cm)"/>
+  <arg name="umbral_pared" default="0.50"
+       description="m: más cerca que esto = pared a ese lado (centrado: costado ~0,26; sin pared ~0,93)"/>
+  <arg name="vel_lineal" default="0.20" description="m/s al avanzar"/>
+  <arg name="mano" default="derecha" description="sin flecha: primera abertura de este lado (derecha / izquierda)"/>
+  <arg name="celdas" default="false" description="true = explorador por grilla en vez del navegador por pasillos"/>
+  <arg name="espera_carga" default="15.0"
+       description="s quieto frente a un cubo antes de seguir (0 = hasta /carga/listo)"/>
+  <arg name="ancho_punta" default="0.029" description="m: base de la punta de las flechas"/>
+  <arg name="colores" default="$(find-pkg-share caid_vision)/config/colores.yaml"/>
+  <arg name="lente" default="$(find-pkg-share caid_vision)/config/lente_robot.yaml"/>
+
+  <!-- Cámara -->
+  <node pkg="caid_vision" exec="camara_node" name="camara_node" output="screen">
+    <param name="fuente" value="$(var fuente)"/>
+    <param name="fps" value="15"/>
+    <param name="calibracion" value="$(var lente)"/>
+    <param name="ajustes_camara" value="$(var colores)"/>
+  </node>
+
+  <!-- Visión: cubos y flechas con YOLO, el resto con el detector clásico -->
+  <node pkg="caid_vision" exec="vision_node" name="vision_node" output="screen"
+        respawn="true" respawn_delay="2.0">
+    <param name="imagen_topic" value="/camera/image_raw/compressed"/>
+    <param name="colores" value="$(var colores)"/>
+    <param name="calibracion" value="$(var lente)"/>
+    <param name="fx" value="685.0"/>
+    <param name="ancho_punta" value="$(var ancho_punta)"/>
+    <param name="detector" value="$(var detector)"/>
+  </node>
+
+  <node pkg="caid_vision" exec="visor" name="visor" output="screen" if="$(var visor)"/>
+
+  <!-- Puente con la S3: /cmd_vel -> motores; encoders + IMU -> /odom; sonares -> Range -->
+  <node pkg="caid_puente" exec="puente_s3" name="puente_s3" output="screen">
+    <param from="$(find-pkg-share caid_puente)/config/puente.yaml"/>
+    <param name="robot_ip" value="$(var robot_ip)"/>
+    <param name="esperar_arranque" value="true"/>
+  </node>
+
+  <!-- Sin brazo todavía: frente al cubo frena y avisa -->
+  <node pkg="caid_puente" exec="carga_manual" name="carga_manual" output="screen">
+    <param name="espera" value="$(var espera_carga)"/>
+  </node>
+
+  <!-- Navegación por pasillos: avanza hasta que cambia algo (pared adelante o se abre un costado)
+       y en cada intersección sigue la flecha del color que busca o la regla de la mano -->
+  <node pkg="caid_navigation" exec="navegador_pasillos" name="navegador_pasillos" output="screen"
+        unless="$(var celdas)">
+    <param name="ancho_pasillo" value="$(var tam_celda)"/>
+    <param name="umbral_pared" value="$(var umbral_pared)"/>
+    <param name="vel_lineal" value="$(var vel_lineal)"/>
+    <param name="mano" value="$(var mano)"/>
+  </node>
+
+  <!-- O el explorador por grilla de la simulación (celdas:=true) -->
+  <node pkg="caid_navigation" exec="explorador" name="explorador" output="screen"
+        if="$(var celdas)">
+    <param name="cmd_vel_topic" value="/cmd_vel"/>
+    <param name="odom_topic" value="/odom"/>
+    <param name="frente_topic" value="/robot/ultrasonico/frente"/>
+    <param name="izquierda_topic" value="/robot/ultrasonico/izquierda"/>
+    <param name="derecha_topic" value="/robot/ultrasonico/derecha"/>
+    <param name="tam_celda" value="$(var tam_celda)"/>
+    <param name="umbral_pared" value="$(var umbral_pared)"/>
+    <param name="vel_lineal" value="$(var vel_lineal)"/>
+    <param name="calibracion" value="$(var lente)"/>
+  </node>
+</launch>

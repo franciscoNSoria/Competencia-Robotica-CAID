@@ -17,4 +17,4 @@ rangos:
   - - [98, 60, 130]
     - [124, 255, 255]
 # ajustes de la ESP32-CAM, guardados desde el panel el 2026-11-27 19:44
-camara: {hmirror: 1, vflip: 0, brightness: 0, contrast: -2, saturation: -1, quality: 4, framesize: 10, fps_max: 30}
+camara: {hmirror: 1, vflip: 1, brightness: 0, contrast: -2, saturation: -1, quality: 4, framesize: 10, fps_max: 30}

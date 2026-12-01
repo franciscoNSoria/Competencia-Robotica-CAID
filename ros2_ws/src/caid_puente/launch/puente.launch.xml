@@ -1,0 +1,9 @@
+<launch>
+  <!-- Solo el puente con la S3. robot_ip vacío = la busca sola -->
+  <arg name="robot_ip" default=""/>
+  <arg name="config" default="$(find-pkg-share caid_puente)/config/puente.yaml"/>
+  <node pkg="caid_puente" exec="puente_s3" name="puente_s3" output="screen">
+    <param from="$(var config)"/>
+    <param name="robot_ip" value="$(var robot_ip)"/>
+  </node>
+</launch>

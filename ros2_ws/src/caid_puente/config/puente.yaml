@@ -1,0 +1,34 @@
+# Parámetros del puente con la S3. Los de calibración se completan con las pruebas del panel
+# remoto (tools/remoto): mientras calibrado sea false, el puente lo avisa al arrancar.
+puente_s3:
+  ros__parameters:
+    robot_ip: ""                 # vacío = la busca sola (broadcast). O la IP que muestra el monitor de la S3
+    cap: 100                     # tope de potencia del robot (%)
+    ruedas_json: "~/caid/config/ruedas_calibracion.json"   # sentido de cada rueda (lo guarda el panel)
+    timeout_cmd: 0.5             # s sin órdenes -> frena
+
+    # ---------------- CALIBRACIÓN ----------------
+    calibrado: true               # 2026-12-01 con el panel remoto (ver los comentarios de cada valor)
+    # Prueba "recta" del panel: flancos que suman los encoders en 1 m medido con cinta
+    # (promedio de las 4 ruedas). Ejemplo, hasta medirlo.
+    pulsos_por_metro: 186.0       # 2026-12-01: promedio de 3 pruebas: 191 (recta 85 %), 195 (frenado), 173 (puente a 0,2 m/s)
+    # Distancia entre ruedas izquierdas y derechas (m). 0.131 = trocha del CAD. Solo se usa si el
+    # IMU falla y para repartir los giros; con la prueba "giro90" se ajusta (en 4 ruedas suele
+    # dar más que la trocha, porque patinan).
+    ancho_via: 0.32               # 2026-12-01: giros en el lugar (IMU vs encoders): 0,26 / 0,32 / 0,43 -> mediana. Patina mucho
+    usar_imu: true               # rumbo del IMU (true) o de la diferencia de encoders (false)
+    signo_encoder: [1, 1, 1, 1]  # FL FR RL RR: -1 si al ir adelante esa rueda cuenta para atrás
+    signo_yaw: 1                 # -1 si girar a la izquierda baja el rumbo del IMU
+    # Potencia: velocidad (m/s) con el 100 %, la mínima con la que la rueda SIGUE girando y el
+    # empujón para arrancar (la prueba de arranque del panel mide las dos por rueda).
+    v_max: 0.39                   # 2026-12-01: 75 flancos/s al 100 % (0,25 m/s al 85 %)
+    pwm_min: 80.0                 # 2026-12-01: con menos de ~80 % el motor no tiene fuerza: va a tirones y las ruedas patinan (probado 60: peor)
+    pwm_arranque: 95.0
+    t_arranque: 0.25             # s que dura el empujón
+    # Corrección de cada lado para ir derecho: si se desvía a la izquierda (el lado izquierdo
+    # va más lento), subir ganancia_izq o bajar ganancia_der.
+    # Girar en el lugar: las 4 ruedas patinan de costado y necesitan más fuerza que para avanzar.
+    # En la calibración los giros fueron al 100 % (~70°/s); con ~88 % le costaba.
+    pwm_giro: 95.0
+    ganancia_izq: 1.0
+    ganancia_der: 0.95            # 2026-12-01: se desvía 6-8° a la izquierda por metro (el lado derecho rinde más)

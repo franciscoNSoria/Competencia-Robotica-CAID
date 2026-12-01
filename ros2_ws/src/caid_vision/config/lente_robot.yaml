@@ -1,0 +1,8 @@
+# Lente de la ESP32-CAM del robot real, a 640x480, con la focal medida el 2026-12-01
+# (flecha de 29 mm a 30 y 50 cm, cubo de 20 mm a 48 cm: fx ~ 685). Centro supuesto en el medio
+# de la imagen y sin distorsión: no salió de una calibración con tablero (calibrar_lente).
+# Lo usan vision_node (calibracion:=) y el explorador (para ubicar las flechas en el mapa).
+width: 640
+height: 480
+K: [685.0, 0.0, 320.0, 0.0, 685.0, 240.0, 0.0, 0.0, 1.0]
+D: [0.0, 0.0, 0.0, 0.0, 0.0]
