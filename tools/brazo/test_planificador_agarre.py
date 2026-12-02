@@ -76,3 +76,18 @@ def test_apertura_de_la_pinza(brazo):
         assert brazo.apertura_punta_mm(brazo.abertura_para(ancho)) == pytest.approx(ancho, abs=0.2)
     plan = brazo.plan_agarre(brazo.eje_x + 150, brazo.eje_y)
     assert plan['agarre']['garra'] > plan['cierre']['garra'] > 0          # abre más que el cubo y cierra apretando
+
+
+def test_distancia_de_la_camara_al_eje():
+    from planificador_agarre import DESFASE_CAMARA_EJE_MM, distancia_cubo_al_eje_mm
+    assert distancia_cubo_al_eje_mm(0.10) == pytest.approx(100 + DESFASE_CAMARA_EJE_MM)
+    assert 85 < DESFASE_CAMARA_EJE_MM < 100          # de las fotos de perfil del robot real (03 escenas: 103, 82 y 91)
+
+
+def test_las_poses_reales_de_las_fotos_estan_dentro_del_modelo(brazo):
+    """Los ángulos medidos en las fotos de perfil del robot real están dentro de los límites y la punta llega a la altura del cubo."""
+    import pose_desde_foto as pf
+    for nombre, escena in pf.ESCENAS.items():
+        h, c, r, z, inc = pf.pose(brazo, escena)
+        assert brazo.dentro(h, c), nombre
+        assert 175 < r < 210 and 0 < z < 25, nombre

@@ -25,6 +25,10 @@ DEG = math.pi / 180.0
 RUTA_DIMENSIONES = Path(__file__).resolve().parents[2] / 'hardware' / 'cad' / 'dimensions.yaml'
 LADO_CUBO_MM = 20.0
 Z_CENTRO_CUBO_MM = 10.0      # el cubo apoya sobre la placa de arriba (z = 0)
+# Distancia que mide la visión (lente -> cara del cubo, con la focal 685 px) -> distancia del centro del cubo al eje del brazo:
+#   r = 1000 * D + DESFASE_CAMARA_EJE_MM. El desfase sale de tres fotos de perfil del robot real (02/12, pose_desde_foto.py): 103, 82 y 91 mm
+#   (promedio 92, +-11). La lectura de la cámara cambia ~0,01-0,02 m entre cuadros con el robot quieto (el brazo tapa la caja del cubo).
+DESFASE_CAMARA_EJE_MM = 92.0
 Z_PUNTA_AGARRE_MM = 18.0     # altura a la que se lleva la punta: los dedos miden 24 mm de alto y la columna es más ancha que el cubo,
                              # así que con la punta en el centro del cubo (10 mm) el borde de abajo del dedo roza la columna
 
@@ -32,6 +36,11 @@ Z_PUNTA_AGARRE_MM = 18.0     # altura a la que se lleva la punta: los dedos mide
 def rot(theta, a, b):
     """Gira el vector (a, b) del plano (x, z) un ángulo theta sobre el eje y (+ = hacia adelante y abajo)."""
     return a * math.cos(theta) + b * math.sin(theta), -a * math.sin(theta) + b * math.cos(theta)
+
+
+def distancia_cubo_al_eje_mm(distancia_camara_m, desfase_mm=DESFASE_CAMARA_EJE_MM):
+    """Del número que imprime la visión ("cubo rojo 0.10 m") a la distancia (mm) del centro del cubo al eje de giro del brazo."""
+    return distancia_camara_m * 1000.0 + desfase_mm
 
 
 class Brazo:

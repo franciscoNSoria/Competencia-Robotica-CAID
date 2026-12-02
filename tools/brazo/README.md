@@ -8,7 +8,8 @@ el cerebro geométrico y la prueba física. La cámara (dónde está el cubo) y 
 | `planificador_agarre.py` | Dado el centro del cubo en `base_link` (mm), calcula el giro de la base, el hombro, el codo y la apertura de las garras. Sin ROS |
 | `test_planificador_agarre.py` | Pruebas del planificador (`python3 -m pytest tools/brazo`) |
 | `prueba_agarre_sim.py` | Pone el cubo en muchas posiciones en Gazebo, ejecuta el plan y mide con la física si lo levanta |
-| `../../ros2_ws/src/caid_gazebo/scripts/gen_practica_brazo.py` | Genera el mundo de práctica: piso, columna de 108,5 mm y cubo de 20 mm |
+| `pose_desde_foto.py` | Estima los ángulos reales del brazo y dónde quedaba la punta a partir de una foto de perfil del robot real |
+| `../../ros2_ws/src/caid_gazebo/scripts/gen_practica_brazo.py` | Genera el mundo de práctica: piso, torre cilíndrica de 108,5 mm de alto y cubo de 20 mm |
 
 ## Cómo piensa el brazo
 
@@ -58,6 +59,26 @@ Cubo sobre su columna de 108,5 mm, robot quieto, punta a 18 mm sobre la placa. �
 
 Con el cubo a 180 mm de frente y girado 0°, 10°, 20°, 30° y 40°, **agarra siempre**; falla a 45° (le presenta una esquina a la pinza). Corrido
 hasta ±40 mm de costado agarra bien (la base gira hasta ±20° para apuntar). Para el 45° exacto el planificador podría probar otro rumbo del robot.
+
+## Comprobado con el robot real (02/12/2026)
+
+Fotos de perfil de tres agarres del robot real (cubo azul, rojo y verde), con los ángulos medidos sobre la imagen (`pose_desde_foto.py`, ~3° de
+incertidumbre) y calculada la punta con la cinemática del modelo:
+
+| Cubo | Lectura de la cámara | Hombro | Pinza | Punta (r, z) |
+|---|---|---|---|---|
+| azul | 0,10 m | 79,8° (su tope es 80°) | 26° | 203 mm, 10 mm |
+| rojo | 0,11 → 0,09 m | 60,3° | 35° | 182 mm, 18 mm |
+| verde | 0,09 m | 65,8° | 38° | 181 mm, 5 mm |
+
+- **El modelo describe bien el brazo real**: a 203 mm el planificador da una pinza a ~27° y a 182 mm, ~36°; las fotos dieron 26° y 35°.
+- El agarre del cubo azul se hizo con el hombro **en su tope**: es el límite del alcance (203 mm a 10 mm de altura), sin margen. Los otros dos tenían 14° a 20° de margen.
+- La **lectura de la cámara** (lente → cara del cubo) cambia 0,01 a 0,02 m con el robot quieto, porque el brazo tapa parte del cubo. Sirve como
+  referencia, no como medida fina. De las tres fotos: distancia del centro del cubo al eje del brazo ≈ **1000 × D + 92 mm** (±11): `distancia_cubo_al_eje_mm()`.
+- Frenar a 0,06-0,07 m de la cámara (como en los frenados autónomos) deja el cubo a ~152-162 mm del eje: dentro de lo que agarra la simulación,
+  con la pinza muy inclinada (45° o más). Lo más cómodo es **0,08 a 0,10 m** (172 a 192 mm).
+- La torre real es un **cilindro negro de ~30-35 mm** (estimado de las fotos; medir con calibre). La simulación con torre de 35 mm agarra de 150 a
+  200 mm (4 de 4); con una de 80 mm (la de los mundos `_simple`), de 170 a 200 mm y falla a 150.
 
 ## Lo que sigue
 
