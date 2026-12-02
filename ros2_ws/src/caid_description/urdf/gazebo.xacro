@@ -104,7 +104,32 @@
     </plugin>
   </gazebo>
 
-    <!-- ===== Estado de las articulaciones (ruedas, servo de cámara) ===== -->
+    <!-- ===== Brazo: un servo de posición (rad) por articulación, solo con arm:=actuated =====
+         Órdenes en /sim/arm/<articulación>/cmd (std_msgs/Float64). Como el servo de la cámara, el controlador manda una velocidad
+         (máx. 3 rad/s, igual que el límite del URDF) proporcional al error: sostiene la posición contra la gravedad.
+         La garra b NO imita a la a en la simulación: hay que mandarle -(orden de la a) a /sim/arm/claw_b/cmd. -->
+  <xacro:macro name="servo_brazo" params="joint topic kp:=6.0">
+    <gazebo>
+      <plugin filename="gz-sim-joint-position-controller-system"
+              name="gz::sim::systems::JointPositionController">
+        <joint_name>${joint}</joint_name>
+        <topic>${topic}</topic>
+        <use_velocity_commands>true</use_velocity_commands>
+        <p_gain>${kp}</p_gain>
+        <cmd_max>3.0</cmd_max>
+        <cmd_min>-3.0</cmd_min>
+      </plugin>
+    </gazebo>
+  </xacro:macro>
+  <xacro:if value="${'$(arg arm)' == 'actuated'}">
+    <xacro:servo_brazo joint="arm_yaw_joint"      topic="/sim/arm/yaw/cmd"/>
+    <xacro:servo_brazo joint="arm_shoulder_joint" topic="/sim/arm/shoulder/cmd"/>
+    <xacro:servo_brazo joint="arm_elbow_joint"    topic="/sim/arm/elbow/cmd"/>
+    <xacro:servo_brazo joint="arm_claw_a_joint"   topic="/sim/arm/claw_a/cmd"/>
+    <xacro:servo_brazo joint="arm_claw_b_joint"   topic="/sim/arm/claw_b/cmd"/>
+  </xacro:if>
+
+    <!-- ===== Estado de las articulaciones (ruedas, servo de cámara, brazo) ===== -->
   <gazebo>
     <plugin filename="gz-sim-joint-state-publisher-system"
             name="gz::sim::systems::JointStatePublisher">

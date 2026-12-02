@@ -42,22 +42,32 @@ paredes:                     # piezas 0-2-10 (frente) y 0-2-20 (fondo)
   alto: 56.0                 # ensamblado
 
 brazo:
-  base_x: -21.3              # ensamblado: centro de la base del brazo en el marco base_link
-  base_y: 0.0
-  base_z: 0.0                # apoya sobre la cara superior del piso 2
+  # Brazo del CAD v5 (Robot-armadillo-armado_-v5, exportado de Fusion el 2026-12-01). Dos eslabones con servos directos (sin
+  # paralelogramo, ahora el servo del codo va sobre el brazo principal) y una pinza de dos garras con engranajes. Las cotas y las
+  # mallas salen de tools/meshes/importar_brazo_v5.py: si se vuelve a exportar el CAD, correrlo de nuevo y pegar acá lo que imprime.
+  base_x: 8.44               # ensamblado: centro de la base del brazo en el marco base_link (8,4 mm adelante del centro del chasis)
+  base_y: 0.51
+  base_z: 0.0                # apoya sobre la cara superior del piso 2 (en el CAD queda a 0,9 mm)
 
   # Marco del brazo: origen en el centro de su base, sobre la cara superior del piso 2.
   # Mantiene la orientación del ensamblado: en la pose del ensamblado el brazo apunta
   # hacia +x de este marco (que es hacia atrás en el robot). z hacia arriba.
-  # Las posiciones salen de los agujeros de los pasadores de las piezas (detección automática).
   eje_giro_z: 32.0           # altura del plato giratorio sobre la placa de arriba
 
-  hombro:  {x: 0.0,   z: 66.7}     # eje del hombro (rotación alrededor de y)
-  codo:    {x: 5.9,   z: 146.5}    # eje del codo
-  muneca:  {x: 77.8,  z: 111.5}    # eje de la muñeca (donde se une la pinza)
-  punta:   {x: 174.7, y: -4.0, z: 96.3}    # punta de la pinza: punto medio entre las dos garras
-  garra_a: {x: 143.2, y: -4.3, z: 83.1}    # PROVISORIO: eje vertical de la garra, centro de su engranaje
-  garra_b: {x: 129.8, y: 2.9,  z: 72.4}    # PROVISORIO: idem
+  hombro:  {x: -0.23, y: 16.26,  z: 66.62}    # eje del hombro: horizontal, paralelo a y, pasa por este punto
+  codo:    {x: 0.53,  y: -11.02, z: 146.51}   # eje del codo: horizontal, paralelo a y
+  garra_a: {x: 93.22, y: -11.76, z: 145.35}   # eje vertical de la garra derecha (el exportador lo da relativo al codo)
+  garra_b: {x: 93.24, y: 6.34,   z: 145.47}   # eje vertical de la garra izquierda
+  punta:   {x: 143.39, y: -3.43, z: 138.62}   # punta de la pinza cerrada: punto medio entre las dos garras
+
+  # Límites de las articulaciones del modelo, en grados. Cero = reposo: brazo mirando al frente, brazo principal vertical,
+  # antebrazo horizontal y pinza cerrada. Signos: base + = izquierda; hombro + = el brazo principal se inclina hacia adelante;
+  # codo + = el antebrazo baja; garra + = abre (la izquierda imita a la derecha con signo contrario).
+  limites_grados:
+    base:   [-100.0, 100.0]  # medido en el CAD: reposo -180 y topes -280 y -80 (Fusion) = reposo +-100
+    hombro: [-85.0, 80.0]    # CAD: +85 atras y -80 adelante con el sentido de Fusion (aca el sentido es el contrario)
+    codo:   [-130.0, 50.0]   # CAD
+    garra:  [0.0, 85.0]      # CAD: 0 a 85 (la garra derecha)
 
 camara:
   x: 94.0                    # ensamblado: eje del servo de giro (pieza 0-3-30)

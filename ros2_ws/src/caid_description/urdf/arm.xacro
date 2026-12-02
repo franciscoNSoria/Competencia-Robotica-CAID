@@ -1,12 +1,22 @@
 <?xml version="1.0"?>
-<!-- Brazo robótico (tipo EEZYbotARM), cadena abierta equivalente al mecanismo de paralelogramos.
-     Modos: none (sin brazo), fixed (todas las uniones fijas, en la pose del ensamblado) y
-     actuated (articulaciones que se pueden mover). Valores de límites, masas y garras: provisorios. -->
+<!-- Brazo del CAD v5 (Robot-armadillo-armado_-v5): dos eslabones con servos directos (el servo del codo va sobre el brazo
+     principal, no hay paralelogramo ni muñeca) y una pinza de dos garras con engranajes.
+     Cadena: arm_base_link -yaw-> arm_turret_link -hombro-> arm_upper_link -codo-> arm_forearm_link -> garras a y b.
+     Las mallas y las cotas salen de tools/meshes/importar_brazo_v5.py y de hardware/cad/dimensions.yaml (sección brazo).
+     Modos: none (sin brazo), fixed (todas las uniones fijas, en la pose de reposo) y actuated (articulaciones que se pueden mover).
+     Masas e inercias: provisorias (cajas macizas alrededor del centro de cada malla). Sin colisiones todavía.
+
+     Ángulos (cero = reposo: brazo mirando al frente, brazo principal vertical, antebrazo horizontal, pinza cerrada):
+       arm_yaw_joint       eje +z, + = izquierda        límites +-100°   (en Fusion: reposo -180°, topes -280° y -80°)
+       arm_shoulder_joint  eje +y, + = inclina hacia adelante
+       arm_elbow_joint     eje +y, + = el antebrazo baja
+       arm_claw_a_joint    eje -z, + = abre (garra derecha);  arm_claw_b_joint imita a la a con signo contrario -->
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
 
   <!-- Eslabón: un link con su malla. (ox, oy, oz) es dónde está el origen del link en el marco del brazo (m).
-       Las mallas vienen en ese marco, por eso se las corre en sentido contrario. -->
-  <xacro:macro name="eslabon" params="nombre malla ox oy oz masa dx dy dz">
+       Las mallas vienen en ese marco, por eso se las corre en sentido contrario.
+       (gx, gy, gz) es el centro de masa en el marco del brazo (m); (dx, dy, dz), la caja que se usa para la inercia. -->
+  <xacro:macro name="eslabon" params="nombre malla ox oy oz masa dx dy dz gx gy gz">
     <link name="${nombre}">
       <visual>
         <origin xyz="${-ox} ${-oy} ${-oz}" rpy="0 0 0"/>
@@ -15,18 +25,18 @@
         </geometry>
         <material name="pla_negro"/>
       </visual>
-      <xacro:box_inertia m="${masa}" x="${dx}" y="${dy}" z="${dz}"/>
+      <xacro:box_inertia m="${masa}" x="${dx}" y="${dy}" z="${dz}" o_xyz="${gx - ox} ${gy - oy} ${gz - oz}"/>
     </link>
   </xacro:macro>
 
 
-  <!-- Articulación entre dos eslabones. x, y, z: posición del hijo respecto del padre (m).
+  <!-- Articulación entre dos eslabones. x, y, z: posición del hijo respecto del padre (m); rpy: giro del hijo respecto del padre.
        En modo fixed no lleva límites ni mimic. mimic_de: nombre de otra articulación a imitar, o none. -->
-  <xacro:macro name="articulacion" params="nombre tipo padre hijo x y z ax ay az lower upper mimic_de">
+  <xacro:macro name="articulacion" params="nombre tipo padre hijo x y z ax ay az lower upper mimic_de rpy:='0 0 0'">
     <joint name="${nombre}" type="${tipo}">
       <parent link="${padre}"/>
       <child link="${hijo}"/>
-      <origin xyz="${x} ${y} ${z}" rpy="0 0 0"/>
+      <origin xyz="${x} ${y} ${z}" rpy="${rpy}"/>
       <axis xyz="${ax} ${ay} ${az}"/>
       <xacro:if value="${tipo == 'revolute'}">
         <limit lower="${lower}" upper="${upper}" effort="0.2" velocity="3.0"/>
@@ -38,89 +48,85 @@
   </xacro:macro>
 
 
-  <!-- modo: none | fixed | actuated.  yaw: giro extra de la base (rad).  x, y, z: posición de la base en base_link (m). -->
+  <!-- modo: none | fixed | actuated.  yaw: giro extra de la montura (rad).  x, y, z: posición de la base en base_link (m). -->
   <xacro:macro name="brazo" params="modo yaw x y z">
     <xacro:if value="${modo != 'none'}">
       <xacro:property name="b" value="${dim['brazo']}"/>
       <xacro:property name="tipo" value="${'revolute' if modo == 'actuated' else 'fixed'}"/>
+      <xacro:property name="grados" value="${pi / 180}"/>
 
       <!-- Posiciones de los ejes en el marco del brazo (m) -->
       <xacro:property name="ez" value="${b['eje_giro_z'] * mm}"/>
       <xacro:property name="hom_x" value="${b['hombro']['x'] * mm}"/>
+      <xacro:property name="hom_y" value="${b['hombro']['y'] * mm}"/>
       <xacro:property name="hom_z" value="${b['hombro']['z'] * mm}"/>
       <xacro:property name="cod_x" value="${b['codo']['x'] * mm}"/>
+      <xacro:property name="cod_y" value="${b['codo']['y'] * mm}"/>
       <xacro:property name="cod_z" value="${b['codo']['z'] * mm}"/>
-      <xacro:property name="mun_x" value="${b['muneca']['x'] * mm}"/>
-      <xacro:property name="mun_z" value="${b['muneca']['z'] * mm}"/>
-      <xacro:property name="pun_x" value="${b['punta']['x'] * mm}"/>
-      <xacro:property name="pun_y" value="${b['punta']['y'] * mm}"/>
-      <xacro:property name="pun_z" value="${b['punta']['z'] * mm}"/>
       <xacro:property name="ga_x" value="${b['garra_a']['x'] * mm}"/>
       <xacro:property name="ga_y" value="${b['garra_a']['y'] * mm}"/>
       <xacro:property name="ga_z" value="${b['garra_a']['z'] * mm}"/>
       <xacro:property name="gb_x" value="${b['garra_b']['x'] * mm}"/>
       <xacro:property name="gb_y" value="${b['garra_b']['y'] * mm}"/>
       <xacro:property name="gb_z" value="${b['garra_b']['z'] * mm}"/>
+      <xacro:property name="pun_x" value="${b['punta']['x'] * mm}"/>
+      <xacro:property name="pun_y" value="${b['punta']['y'] * mm}"/>
+      <xacro:property name="pun_z" value="${b['punta']['z'] * mm}"/>
 
-  
+      <!-- Límites (rad) -->
+      <xacro:property name="lim" value="${b['limites_grados']}"/>
+
+
       <!-- Base: no se mueve. El marco del brazo tiene la orientación del ensamblado de Fusion,
            que es un giro de 180 grados respecto de base_link. -->
       <xacro:eslabon nombre="arm_base_link" malla="arm_base.stl" ox="0" oy="0" oz="0"
-                     masa="0.065" dx="0.10" dy="0.10" dz="0.032"/>
+                     masa="0.0795" dx="0.100" dy="0.101" dz="0.031" gx="0" gy="0" gz="${16.35 * mm}"/>
       <joint name="arm_mount_joint" type="fixed">
         <parent link="base_link"/>
         <child link="arm_base_link"/>
         <origin xyz="${x} ${y} ${z}" rpy="0 0 ${pi + yaw}"/>
       </joint>
 
-      <!-- Giro de la base (servo de la base): eje vertical -->
+      <!-- Giro de la base (servo de la base): eje vertical. El hijo gira -180° respecto del marco del brazo, así con el ángulo
+           en 0 el brazo apunta al frente del robot (la pose de reposo). -->
       <xacro:eslabon nombre="arm_turret_link" malla="arm_turret.stl" ox="0" oy="0" oz="${ez}"
-                     masa="0.066" dx="0.07" dy="0.07" dz="0.14"/>
+                     masa="0.0675" dx="0.072" dy="0.083" dz="0.046" gx="${-0.08 * mm}" gy="${-5.55 * mm}" gz="${55.22 * mm}"/>
       <xacro:articulacion nombre="arm_yaw_joint" tipo="${tipo}" padre="arm_base_link" hijo="arm_turret_link"
-                          x="0" y="0" z="${ez}" ax="0" ay="0" az="1"
-                          lower="${-pi/2}" upper="${pi/2}" mimic_de="none"/>
+                          x="0" y="0" z="${ez}" ax="0" ay="0" az="1" rpy="0 0 ${-pi}"
+                          lower="${lim['base'][0] * grados}" upper="${lim['base'][1] * grados}" mimic_de="none"/>
 
-      <!-- Hombro: brazo principal, eje horizontal (y) -->
-      <xacro:eslabon nombre="arm_upper_link" malla="arm_upper.stl" ox="${hom_x}" oy="0" oz="${hom_z}"
-                     masa="0.010" dx="0.03" dy="0.03" dz="0.09"/>
+      <!-- Hombro: brazo principal (con el servo del codo), eje horizontal (y) -->
+      <xacro:eslabon nombre="arm_upper_link" malla="arm_upper.stl" ox="${hom_x}" oy="${hom_y}" oz="${hom_z}"
+                     masa="0.0316" dx="0.017" dy="0.048" dz="0.099" gx="${0.59 * mm}" gy="${6.95 * mm}" gz="${108.59 * mm}"/>
       <xacro:articulacion nombre="arm_shoulder_joint" tipo="${tipo}" padre="arm_turret_link" hijo="arm_upper_link"
-                          x="${hom_x}" y="0" z="${hom_z - ez}" ax="0" ay="1" az="0"
-                          lower="-0.5" upper="2.4" mimic_de="none"/>
+                          x="${hom_x}" y="${hom_y}" z="${hom_z - ez}" ax="0" ay="1" az="0"
+                          lower="${lim['hombro'][0] * grados}" upper="${lim['hombro'][1] * grados}" mimic_de="none"/>
 
-      <!-- Codo: antebrazo. El ángulo es relativo al brazo principal -->
-      <xacro:eslabon nombre="arm_forearm_link" malla="arm_forearm.stl" ox="${cod_x}" oy="0" oz="${cod_z}"
-                     masa="0.012" dx="0.09" dy="0.02" dz="0.05"/>
+      <!-- Codo: antebrazo (con el servo de la pinza y los engranajes). El ángulo es relativo al brazo principal -->
+      <xacro:eslabon nombre="arm_forearm_link" malla="arm_forearm.stl" ox="${cod_x}" oy="${cod_y}" oz="${cod_z}"
+                     masa="0.0278" dx="0.133" dy="0.025" dz="0.034" gx="${60.22 * mm}" gy="${-2.69 * mm}" gz="${149.57 * mm}"/>
       <xacro:articulacion nombre="arm_elbow_joint" tipo="${tipo}" padre="arm_upper_link" hijo="arm_forearm_link"
-                          x="${cod_x - hom_x}" y="0" z="${cod_z - hom_z}" ax="0" ay="1" az="0"
-                          lower="-2.0" upper="1.2" mimic_de="none"/>
+                          x="${cod_x - hom_x}" y="${cod_y - hom_y}" z="${cod_z - hom_z}" ax="0" ay="1" az="0"
+                          lower="${lim['codo'][0] * grados}" upper="${lim['codo'][1] * grados}" mimic_de="none"/>
 
-  
-      <!-- Muñeca virtual: reemplaza al paralelogramo. Para que la pinza quede horizontal,
-           su ángulo debe ser: muñeca = -(hombro + codo). Lo calcula el controlador, no el modelo. -->
-      <xacro:eslabon nombre="arm_wrist_link" malla="arm_wrist.stl" ox="${mun_x}" oy="0" oz="${mun_z}"
-                     masa="0.023" dx="0.08" dy="0.03" dz="0.07"/>
-      <xacro:articulacion nombre="arm_wrist_joint" tipo="${tipo}" padre="arm_forearm_link" hijo="arm_wrist_link"
-                          x="${mun_x - cod_x}" y="0" z="${mun_z - cod_z}" ax="0" ay="1" az="0"
-                          lower="-2.8" upper="2.8" mimic_de="none"/>
-
-      <!-- Pinza: dos garras que giran en sentido contrario (eje vertical). PROVISORIO -->
+      <!-- Pinza: dos garras que giran en sentido contrario (eje vertical). La garra b imita a la a con signo contrario -->
       <xacro:eslabon nombre="arm_claw_a_link" malla="arm_claw_a.stl" ox="${ga_x}" oy="${ga_y}" oz="${ga_z}"
-                     masa="0.004" dx="0.06" dy="0.016" dz="0.046"/>
-      <xacro:articulacion nombre="arm_claw_a_joint" tipo="${tipo}" padre="arm_wrist_link" hijo="arm_claw_a_link"
-                          x="${ga_x - mun_x}" y="${ga_y}" z="${ga_z - mun_z}" ax="0" ay="0" az="1"
-                          lower="-0.6" upper="0.0" mimic_de="none"/>
+                     masa="0.0026" dx="0.061" dy="0.016" dz="0.024" gx="${112.77 * mm}" gy="${-9.20 * mm}" gz="${134.37 * mm}"/>
+      <xacro:articulacion nombre="arm_claw_a_joint" tipo="${tipo}" padre="arm_forearm_link" hijo="arm_claw_a_link"
+                          x="${ga_x - cod_x}" y="${ga_y - cod_y}" z="${ga_z - cod_z}" ax="0" ay="0" az="-1"
+                          lower="${lim['garra'][0] * grados}" upper="${lim['garra'][1] * grados}" mimic_de="none"/>
       <xacro:eslabon nombre="arm_claw_b_link" malla="arm_claw_b.stl" ox="${gb_x}" oy="${gb_y}" oz="${gb_z}"
-                     masa="0.004" dx="0.06" dy="0.016" dz="0.046"/>
-      <xacro:articulacion nombre="arm_claw_b_joint" tipo="${tipo}" padre="arm_wrist_link" hijo="arm_claw_b_link"
-                          x="${gb_x - mun_x}" y="${gb_y}" z="${gb_z - mun_z}" ax="0" ay="0" az="1"
-                          lower="0.0" upper="0.6" mimic_de="arm_claw_a_joint"/>
+                     masa="0.0043" dx="0.064" dy="0.021" dz="0.024" gx="${111.22 * mm}" gy="${3.24 * mm}" gz="${134.28 * mm}"/>
+      <xacro:articulacion nombre="arm_claw_b_joint" tipo="${tipo}" padre="arm_forearm_link" hijo="arm_claw_b_link"
+                          x="${gb_x - cod_x}" y="${gb_y - cod_y}" z="${gb_z - cod_z}" ax="0" ay="0" az="-1"
+                          lower="${-lim['garra'][1] * grados}" upper="${-lim['garra'][0] * grados}" mimic_de="arm_claw_a_joint"/>
 
-      <!-- Punto de agarre: entre las puntas de las garras -->
+      <!-- Punto de agarre: entre las puntas de las garras cerradas -->
       <link name="gripper_tcp"/>
       <joint name="gripper_tcp_joint" type="fixed">
-        <parent link="arm_wrist_link"/>
+        <parent link="arm_forearm_link"/>
         <child link="gripper_tcp"/>
-        <origin xyz="${pun_x - mun_x} ${pun_y} ${pun_z - mun_z}" rpy="0 0 0"/>
+        <origin xyz="${pun_x - cod_x} ${pun_y - cod_y} ${pun_z - cod_z}" rpy="0 0 0"/>
       </joint>
     </xacro:if>
   </xacro:macro>

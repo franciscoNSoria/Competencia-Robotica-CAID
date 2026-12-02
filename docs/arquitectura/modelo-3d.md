@@ -6,7 +6,8 @@ Descripción del robot en xacro/URDF. Es el insumo de TF, RViz y Gazebo.
 
 Todas las cotas están en [`hardware/cad/dimensions.yaml`](../../hardware/cad/dimensions.yaml), en milímetros, y
 salen del ensamblado de Fusion 360 (`hardware/cad/ensamblado/Robot_armadillo_armado.stl`). El modelo las lee con
-`xacro.load_yaml` y las pasa a metros. El brazo se divide con `tools/meshes/dividir_brazo.py`.
+`xacro.load_yaml` y las pasa a metros. Las mallas y las cotas del brazo (CAD v5) salen de `tools/meshes/importar_brazo_v5.py`,
+que lee el URDF y los STL exportados de Fusion y escribe una malla por eslabón (el exportador deja un árbol inválido y por eso no se usa tal cual).
 
 ## Convenciones
 
@@ -26,13 +27,12 @@ base_footprint
     │   └── camera_link
     │       └── camera_optical_frame                                 (z hacia adelante, REP-103)
     └── arm_base_link  (arm_mount_joint, fixed)
-        └── arm_turret_link  (arm_yaw_joint, eje z, ±90°)
-            └── arm_upper_link  (arm_shoulder_joint, eje y, -0,5 a 2,4 rad)
-                └── arm_forearm_link  (arm_elbow_joint, eje y, -2,0 a 1,2 rad, relativo al brazo principal)
-                    └── arm_wrist_link  (arm_wrist_joint, eje y, ±2,8 rad)
-                        ├── arm_claw_a_link  (arm_claw_a_joint, eje z, -0,6 a 0)
-                        ├── arm_claw_b_link  (arm_claw_b_joint, eje z, imita a la garra a con signo contrario)
-                        └── gripper_tcp                              (fixed; punta de la pinza)
+        └── arm_turret_link  (arm_yaw_joint, eje +z, ±100°; + = izquierda)
+            └── arm_upper_link  (arm_shoulder_joint, eje +y, -85° a +80°; + = se inclina hacia adelante)
+                └── arm_forearm_link  (arm_elbow_joint, eje +y, -130° a +50°; + = el antebrazo baja)
+                    ├── arm_claw_a_link  (arm_claw_a_joint, eje -z, 0 a 85°; + = abre)
+                    ├── arm_claw_b_link  (arm_claw_b_joint, eje -z, -85° a 0, imita a la garra a con signo contrario)
+                    └── gripper_tcp                                  (fixed; punta de la pinza cerrada)
 ```
 
 ## Posiciones principales (respecto de `base_link`)
@@ -44,9 +44,20 @@ base_footprint
 | `us_front` (mira a +x) | 139,9 | 0 | −28,5 |
 | `us_left` / `us_right` (miran a ±y) | 96,0 | ±81,5 | −34,75 |
 | Eje de giro de la cámara | 94,0 | 0 | 0 |
-| Base del brazo | −21,3 | 0 | 0 |
+| Eje de giro del brazo | 8,4 | 0,5 | 0 |
 
 Ruedas: radio 33,5 mm y ancho 25 mm.
+
+## El brazo (CAD v5)
+
+Dos eslabones con servos directos (el servo del codo va sobre el brazo principal: **no hay paralelogramo ni muñeca**, así que
+la inclinación de la pinza es hombro + codo) y una pinza de dos garras con engranajes. Con todos los ángulos en 0 el brazo está
+en **reposo**: mirando al frente, brazo principal vertical, antebrazo horizontal y pinza cerrada. En Fusion el reposo de la base
+es −180° y los topes −280° y −80°: en el modelo, 0° y ±100°. Alturas sobre la placa de arriba: hombro 66,6 mm, codo 146,5 mm;
+brazo principal 80 mm, antebrazo 143 mm.
+
+El hombro usa el sentido contrario al del exportador (allá + es hacia atrás, y −80° a +85°); acá + es hacia adelante, como el
+codo, con el mismo rango físico. **Hay que comprobarlo en el robot real.**
 
 ## Cómo verlo
 
@@ -63,10 +74,14 @@ Pruebas: `colcon test --packages-select caid_description` (comprueban el árbol 
 
 - Masas, inercias y límites de las articulaciones del brazo son **provisorios**; los calibra la tarea MAN-01 con el
   robot real.
-- Las **garras** (posición de sus ejes) son provisorias: hay dudas sobre la posición de los engranajes en el ensamblado.
-- El URDF no admite lazos cerrados: el paralelogramo del brazo se aproxima con una cadena abierta y una muñeca virtual
-  (para que la pinza quede horizontal, muñeca = −(hombro + codo)). Las barras de unión se ven desfasadas al mover el brazo.
+- Las **garras** giran sobre ejes verticales ubicados con los datos del exportador; los engranajes que las acoplan no se modelan
+  (la garra b imita a la a por `mimic`, que Gazebo no soporta: en la simulación se le manda la orden opuesta a `/sim/arm/claw_b/cmd`).
 - El brazo **no tiene colisiones** todavía.
-- **Alcance al piso**: con la pinza horizontal, la punta no baja de unos 45 mm del piso (el centro de un cubo está a
-  10 mm). En el modelo, con la pinza inclinada ~40° hacia abajo llega a ~21 mm. Decisión de diseño pendiente; depende
-  de la altura real de la placa de arriba sobre el piso (96,5 u 108,5 mm), a medir en el robot.
+- La relación entre los **grados nominales de los servos y los ángulos de estas articulaciones** (la calibración del brazo
+  anterior, con paralelogramo, ya no vale) hay que medirla en el robot real.
+- **Alcance a la altura de los cubos**: los cubos apoyan a la altura del 2.º piso (108,5 mm del piso), con el centro a 10 mm
+  sobre la placa de arriba. Con los límites del modelo, la punta llega hasta ~206 mm del eje del brazo a esa altura, pero **solo
+  con la pinza inclinada hacia abajo**: de 194 a 205 mm con la pinza a 30° o más, de 152 a 205 mm a 45° o más y de 69 a 205 mm
+  sin límite de inclinación. **Con la pinza horizontal no llega** (queda a ~245 mm de altura). La navegación frena con el cubo a
+  205 mm del eje (`alcance_brazo`): coincide con el máximo del brazo, sin margen. Calculado con la cinemática del modelo; falta
+  verificarlo con colisiones y en el robot.
