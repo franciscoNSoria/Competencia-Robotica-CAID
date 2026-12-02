@@ -182,7 +182,7 @@ class Pasillos(Node):
             'vel_cubo': 0.12,           # m/s acercándose
             'vuelta_cerca_junta': 0.55,  # m: volviendo, cerca de la próxima anotada
             'abertura_clara': 0.75,     # m: ahí, más libre que esto vale sin pared antes
-            'avance_extra_cerca': 0.0,  # m: ahí frena en el acto (la boca mide ~35 cm) y despacio
+            'avance_extra_cerca': 0.14,  # m: ahí, despacio; con 0 cortaba las esquinas (15-20 cm)
             'radio_junta': 0.5,         # m: volviendo, una parada a menos de esto de una
             #                             intersección anotada se reconoce como esa
             'cubo_en_fondo': 12.0,      # s: en un fondo sin salida, cubo visto hace menos
