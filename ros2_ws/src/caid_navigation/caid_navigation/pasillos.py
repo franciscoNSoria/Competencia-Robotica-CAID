@@ -85,13 +85,21 @@ class DetectorAbertura:
         self.hubo_pared = {'izquierda': False, 'derecha': False}
         self.libres = {'izquierda': 0, 'derecha': 0}
 
-    def actualizar(self, lado, distancia):
-        """Suma una lectura de un costado. Devuelve True la vez que se confirma la abertura."""
+    def actualizar(self, lado, distancia, cerca=False, abierto=0.9):
+        """
+        Suma una lectura de un costado. Devuelve True la vez que se confirma la abertura.
+
+        cerca: el robot está cerca de una intersección que ya sabe que va a encontrar (volviendo
+        por el camino anotado). Ahí una abertura claramente libre (más de 'abierto' m) vale
+        aunque antes no haya visto pared: con la pared algo lejos (más del umbral) la abertura
+        no se detectaría nunca.
+        """
         if distancia < self.umbral:
             self.hubo_pared[lado] = True
             self.libres[lado] = 0
             return False
-        if not self.hubo_pared[lado]:
+        if not self.hubo_pared[lado] and not (cerca and distancia >= abierto):
+            self.libres[lado] = 0
             return False
         self.libres[lado] += 1
         if self.libres[lado] == self.confirmar:
@@ -328,3 +336,141 @@ def plan_alineacion(lateral, lugar, avance=0.25, ang_max=math.radians(35)):
     if ang > ang_max:
         return ('atras',)
     return ('s', math.copysign(ang, lateral), math.hypot(lateral, largo))
+
+
+def elegir_hacia_casa(paso, rumbos, pos, casa, veces=None):
+    """
+    Volviendo al inicio: la salida libre que más apunta hacia 'casa'.
+
+    paso: {lado: bool}. rumbos: {lado: rumbo absoluto (rad) si sale por ese lado}. pos y casa:
+    (x, y) de la odometría. veces: {lado: cuántas veces ya salió por ahí VOLVIENDO} (Trémaux):
+    primero la menos usada; así no se mete dos veces en el mismo callejón. Sin ninguna libre:
+    'atras'.
+    """
+    libres = [lado for lado in ('derecha', 'frente', 'izquierda') if paso.get(lado)]
+    if not libres:
+        return 'atras'
+    vx, vy = casa[0] - pos[0], casa[1] - pos[1]
+    norma = math.hypot(vx, vy) or 1.0
+
+    def clave(lado):
+        hacia = (math.cos(rumbos[lado]) * vx + math.sin(rumbos[lado]) * vy) / norma
+        return ((veces or {}).get(lado, 0), -hacia)
+    return min(libres, key=clave)
+
+
+ANGULO = {'frente': 0, 'derecha': 90, 'atras': 180, 'izquierda': 270}
+NOMBRE = {v: k for k, v in ANGULO.items()}
+INVERSO = {'izquierda': 'derecha', 'derecha': 'izquierda', 'frente': 'frente', 'atras': 'atras'}
+
+
+class RutaPila:
+    """
+    Camino de la entrada al cubo, anotado como una pila de decisiones y SIN los callejones.
+
+    En cada intersección con algo que decidir se anota hacia dónde salió: 'frente' (S),
+    'derecha' (R), 'izquierda' (L) o 'atras' (B: callejón sin salida, media vuelta). Cada vez
+    que quedan tres seguidas x, B, y, se reemplazan por una sola cuyo giro es la suma de los
+    ángulos (S 0°, R 90°, B 180°, L 270°; módulo 360): "doblé a la izquierda, entré a un
+    callejón, volví y seguí derecho" (L B S) queda como un solo giro a la derecha. Al final
+    la pila es el camino directo, y volver es recorrerla al revés cambiando izquierda por
+    derecha. No usa coordenadas: la deriva de la odometría no la afecta.
+    """
+
+    def __init__(self):
+        self.pasos = []               # [(hacia, (x, y))]
+        self.llegadas = {}            # (x, y) -> rumbo (k*90°) con que llegó a esa intersección
+
+    def registrar(self, hacia, opciones, pos, k_llegada=None):
+        """
+        Anota una decisión. opciones: salidas libres en esa intersección (frente / izq / der).
+
+        Una intersección en la que solo se podía seguir derecho no se anota (no hay nada que
+        decidir). Devuelve True si se anotó.
+        """
+        if opciones <= 1 and hacia == 'frente':
+            return False
+        punto = (float(pos[0]), float(pos[1]))
+        self.pasos.append((hacia, punto))
+        if k_llegada is not None:
+            self.llegadas[punto] = int(k_llegada)
+        self._simplificar()
+        return True
+
+    def juntas(self):
+        """Las intersecciones del camino directo, en orden de ida: [((x, y), k de llegada)]."""
+        return [(pos, self.llegadas.get(pos)) for _, pos in self.pasos]
+
+    def _simplificar(self):
+        p = self.pasos
+        while len(p) >= 3 and p[-2][0] == 'atras':
+            a, c = p[-3], p[-1]
+            suma = (ANGULO[a[0]] + 180 + ANGULO[c[0]]) % 360
+            p[-3:] = [(NOMBRE[suma], a[1])]
+
+    def para_volver(self):
+        """Las decisiones para volver: la pila al revés y con izquierda y derecha cambiadas."""
+        return [INVERSO[hacia] for hacia, _ in reversed(self.pasos)]
+
+    def texto(self):
+        """La pila escrita corto: IZQ DER FRENTE ..."""
+        corto = {'izquierda': 'IZQ', 'derecha': 'DER', 'frente': 'FRENTE', 'atras': 'ATRAS'}
+        return ' '.join(corto[h] for h, _ in self.pasos) or '(vacía)'
+
+
+def paso_de_vuelta(plan, i, paso):
+    """
+    Qué hacer en una intersección volviendo por 'plan' (ya al revés y cambiado).
+
+    Devuelve (hacia, consumio) o (None, False) si el camino se desfasó (la decisión que toca
+    no tiene paso libre y tampoco se puede seguir derecho, o no hay más decisiones): hay que
+    dejar la pila y usar otro método. Si el lado que toca es pared pero el frente está libre,
+    es una bocacalle ajena al camino: sigue derecho sin consumir el paso.
+    Las intersecciones donde solo se puede seguir derecho no consumen nada, igual que al ir.
+    """
+    libres = [lado for lado in ('izquierda', 'frente', 'derecha') if paso.get(lado)]
+    if not libres:
+        return None, False
+    if libres == ['frente']:
+        return 'frente', False
+    esperado = plan[i] if i < len(plan) else None
+    if esperado in ('izquierda', 'derecha', 'frente') and paso.get(esperado):
+        return esperado, True
+    if esperado is not None and paso.get('frente'):
+        return 'frente', False      # bocacalle ajena: sigo derecho, no gasto el paso
+    return None, False
+
+
+def paso_de_vuelta_pos(juntas, idx, pos, k_actual, paso, radio):
+    """
+    Volviendo: qué hacer en una parada, reconociendo DÓNDE está en el camino de ida.
+
+    juntas: [((x, y), k de llegada)] en orden de ida; idx: la próxima a recorrer (de atrás para
+    adelante). Busca, entre las que faltan (idx, idx-1, ...), la anotada más cercana a pos, a
+    menos de 'radio' m. Si hay una, sale por donde había llegado (su k + 2, o sea mirando
+    hacia el inicio). k_actual: rumbo actual en múltiplos de 90° (+ es izquierda).
+    Devuelve (hacia, nuevo_idx, reconocida). Si no reconoce ninguna: sigue derecho si se puede,
+    la única salida si hay una sola, y (None, idx, False) si hay que elegir con otro método.
+    """
+    libres = [lado for lado in ('izquierda', 'frente', 'derecha') if paso.get(lado)]
+    mejor, mejor_d = None, radio
+    for j in range(min(idx, len(juntas) - 1), -1, -1):
+        (x, y), k = juntas[j]
+        d = math.hypot(pos[0] - x, pos[1] - y)
+        if k is not None and d <= mejor_d:
+            mejor, mejor_d = j, d
+    if mejor is not None:
+        salida = (juntas[mejor][1] + 2 - k_actual) % 4
+        hacia = ('frente', 'izquierda', 'atras', 'derecha')[salida]
+        if hacia != 'atras' and not paso.get(hacia):
+            # la salida que toca es pared: no coincide con lo anotado. Derecho si se puede;
+            # si no, que decida otro método (no se gira por una salida que no es la del camino)
+            return ('frente', idx, False) if paso.get('frente') else (None, idx, False)
+        return hacia, mejor - 1, True
+    if not libres:
+        return 'atras', idx, False
+    if paso.get('frente'):
+        return 'frente', idx, False
+    if len(libres) == 1:
+        return libres[0], idx, False
+    return None, idx, False

@@ -20,6 +20,17 @@ No cuenta celdas: avanza por el pasillo y frena cuando cambia algo.
               al rumbo del pasillo (GIRAR) y MIDE OTRA VEZ (hasta intentos_alinear veces).
               Sin lugar para la S, primero RETROCEDER.
   FINAL       avanza derecho hasta tener el cubo a cubo_cerca -> CARGAR.
+  VOLVER      (modo, no estado) con un cubo cargado, según el parámetro 'volver':
+              'pila'      recorre al revés el camino anotado al ir (pasillos.RutaPila, sin los
+                          callejones); si se desfasa, sigue como 'odometria'
+              'odometria' en cada intersección, la salida que más lo acerca al inicio
+                          (pasillos.elegir_hacia_casa), y entre empatadas la menos usada
+              'no'        no vuelve: sigue con el color siguiente (como antes)
+              No sigue flechas ni cubos.
+  ENTREGAR    a radio_llegada del inicio: frena y deja el cubo (espera espera_entrega s o
+              /carga/listo), se pone mirando hacia adentro, toma ese lugar como nuevo inicio
+              (corrige la deriva de la odometría) y sale a buscar el color siguiente. Con el
+              último -> TERMINADO.
   CARGAR      pide /cargar (sin brazo: carga_manual frena y avisa), sigue con el próximo color
               y da media vuelta.
   TERMINADO   ya buscó los tres colores.
@@ -35,8 +46,9 @@ import time
 
 from caid_interfaces.action import Cargar
 from caid_navigation.pasillos import abiertos, ang_dif, ControlPared, decidir, DetectorAbertura, \
-    direccion_flecha, LADOS, lateral_cubo, Mediana, MemoriaCruces, MemoriaPared, \
-    plan_alineacion, rumbo_objetivo, va_a_la_entrada, VotosFlecha
+    direccion_flecha, elegir_hacia_casa, LADOS, lateral_cubo, Mediana, MemoriaCruces, \
+    MemoriaPared, paso_de_vuelta_pos, plan_alineacion, rumbo_objetivo, RutaPila, va_a_la_entrada, \
+    VotosFlecha
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from rcl_interfaces.msg import SetParametersResult
@@ -47,7 +59,8 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from sensor_msgs.msg import Range
-from std_msgs.msg import String
+from std_msgs.msg import ColorRGBA, Empty, String
+from visualization_msgs.msg import Marker, MarkerArray
 
 
 def limitar(x, tope):
@@ -75,6 +88,15 @@ class Pasillos(Node):
             'emergencia_lado': 0.10,    # m: un costado más cerca, despacio y giro máximo afuera
             'frente_cubo': 0.07,        # m (sonar frontal) para quedar frente al cubo (medido: 6)
             'frenado_cubo': 0.09,       # m antes de frente_cubo en los que corta (sigue de largo)
+            'radio_llegada': 0.45,      # m del inicio (odometría): volviendo, llegó
+            'espera_entrega': 10.0,     # s quieto dejando el cubo (o hasta /carga/listo)
+            # Interruptores (cada cosa nueva se prueba de a una)
+            'volver': 'pila',           # 'pila' | 'odometria' | 'no'
+            'flecha_bocacalle': False,  # True: en una bocacalle lateral con paso libre adelante,
+            #                             la flecha vista se guarda para la intersección siguiente
+            'anticipo_suave': False,    # True: el anticipo de giro aprende al 30 % (tope 25°) e
+            #                             ignora las mediciones raras (giros que algo bloqueó)
+            'rviz': True,               # publicar /nav/pasillos_rviz (RViz: lo que va anotando)
             'margen_s': 0.25,           # m: la S para alinearse no se acerca más que esto al cubo
             # Giros: si el sonar de adelante o un costado marcan menos que esto, corta, retrocede
             # retroceso_giro m y sigue girando
@@ -109,7 +131,7 @@ class Pasillos(Node):
             'w_max_avanzando': 1.0,     # rad/s, tope de las correcciones mientras avanza
             'tolerancia_giro_grados': 3.0,
             # Con mucha potencia sigue girando por inercia: corta cuando le faltan estos grados
-            'anticipo_giro_grados': 12.0,
+            'anticipo_giro_grados': 25.0,
             'tiempo_medir': 0.8,        # s quieto en la intersección antes de decidir
             'vigencia_flecha': 6.0,     # s: un /vision/proximo_giro más viejo no se usa
             # /vision/proximo_giro: la visión lo sigue mandando un rato después de doblar y se
@@ -141,7 +163,8 @@ class Pasillos(Node):
             'cubo_cerca': 0.40,         # m (de la cámara): más cerca y centrado, carga
             'cubo_cargable': 0.60,      # m: frenado por una pared con el cubo más lejos, no carga
             'dist_alinear': 0.60,       # m: (maniobra S, ya no se usa)
-            'ang_max_cubo': 15.0,       # grados: tope de la desviación al ir hacia el cubo
+            'ang_max_cubo': 20.0,       # grados: tope de la desviación al ir hacia el cubo
+            'ang_final_cubo': 20.0,     # grados: tope en el último tramo (baja al acercarse)
             'dist_final': 0.35,         # m (cámara): de acá al cubo, derecho por el pasillo
             'tol_lateral': 0.06,        # m: corrido menos que esto, no hace la S (lo centra la
             #                             cámara en el tramo final, más suave)
@@ -157,6 +180,12 @@ class Pasillos(Node):
             'centrado_ok': 0.08,        # error admitido (fracción del ancho)
             'k_cubo': 1.5,              # rad/s por fracción del ancho de error
             'vel_cubo': 0.12,           # m/s acercándose
+            'vuelta_cerca_junta': 0.55,  # m: volviendo, cerca de la próxima anotada
+            'abertura_clara': 0.75,     # m: ahí, más libre que esto vale sin pared antes
+            'avance_extra_cerca': 0.0,  # m: ahí frena en el acto (la boca mide ~35 cm) y despacio
+            'radio_junta': 0.5,         # m: volviendo, una parada a menos de esto de una
+            #                             intersección anotada se reconoce como esa
+            'cubo_en_fondo': 12.0,      # s: en un fondo sin salida, cubo visto hace menos
             'perder_cubo': 1.5,         # s sin verlo: vuelve al pasillo
         }
         for nombre, valor in p.items():
@@ -176,6 +205,9 @@ class Pasillos(Node):
             self.create_subscription(Range, c[lado + '_topic'],
                                      lambda m, lado=lado: self.on_sonar(lado, m.range), 10)
         self.create_subscription(String, '/vision/proximo_giro', self.on_giro, 10)
+        self.create_subscription(String, '/robot/estado', self.on_estado_robot, 10)
+        self.create_subscription(Empty, '/carga/listo',
+                                 lambda _: setattr(self, 'entrega_ok', True), 10)
         self.create_subscription(String, '/vision/detecciones', self.on_detecciones, 10)
         self.cargar = ActionClient(self, Cargar, '/cargar')
 
@@ -183,6 +215,23 @@ class Pasillos(Node):
         self.w_medida = 0.0               # velocidad de giro medida (rad/s, de la odometría)
         self.base = None                  # rumbo de partida: los pasillos van a base + k*90°
         self.entrada = None               # (x, y) del hueco de entrada
+        self.inicio = None                # (x, y) de donde arrancó (se re-toma en cada entrega)
+        self.modo = 'BUSCAR'              # BUSCAR el cubo del color actual o VOLVER con él
+        self.llevando = None              # color del cubo que lleva
+        self.memoria_volver = MemoriaCruces(c['radio_cruce'])
+        self.entrega_ok = False           # /carga/listo recibido en ENTREGAR
+        self.habilitado = None            # del puente (/robot/estado): None = todavía no sé
+        self.t_nodo = time.time()
+        self.ruta = RutaPila()            # camino anotado desde el inicio, sin callejones
+        self.plan = []                    # decisiones para volver (la pila al revés)
+        self.plan_i = 0                   # cuántas ya usó volviendo
+        self.desfase = False              # volver:=odometria (sin camino anotado)
+        self.juntas = []                  # intersecciones de la ida: ((x, y), k de llegada)
+        self.j_idx = -1                   # la próxima que le toca reconocer volviendo
+        self.trayecto = []                # (x, y) por donde pasó, para RViz
+        self.cruces_viz = []              # (pos, hacia, modo) de cada decisión, para RViz
+        self.cubos_viz = []               # (color, pos) donde cargó cada cubo, para RViz
+        self.pub_rviz = self.create_publisher(MarkerArray, '/nav/pasillos_rviz', 10)
         self.memoria = MemoriaCruces(c['radio_cruce'])
         self.pd = ControlPared(c['kp_pared'], c['kd_pared'], c['nominal_lado'], c['umbral_pared'],
                                c['peligro'], c['k_peligro'])
@@ -203,12 +252,15 @@ class Pasillos(Node):
         self.retrocesos = 0               # retrocesos por pared durante este giro
         self.en_maniobra = False          # alineándose con el cubo (MEDIR_CUBO .. FINAL)
         self.cubo_ignorado = False        # descartado en esta intersección (pared adelante)
+        self.parada_por = 'frente'        # por qué frenó en la intersección: 'frente' o 'lado'
+        self.conservar_votos = False      # no borrar las flechas al salir de esta intersección
         # Ganancias en vivo: ros2 param set /navegador_pasillos kp_pared 4.0
         self.add_on_set_parameters_callback(self.on_parametros)
         self.rumbo_obj = None
         self.giro_vision = None           # (hora, 'izquierda' | 'derecha', color)
         self.cubo_cerca = False
         self.cubo = None                  # (hora, distancia m, error horizontal) del buscado
+        self.cubo_visto = None            # (hora, lado) de la última vez, aunque se haya perdido
         self.t_log_cubo = 0.0
         self.votos = VotosFlecha(c['ventana_flecha'], c['votos_flecha'])
         self.abertura = DetectorAbertura(c['umbral_pared'])
@@ -221,12 +273,22 @@ class Pasillos(Node):
         self.ultima = ''                  # última decisión, para el log y /nav/estado
         self.sentido_giro = None          # +1 / -1 mientras gira (para cortar antes)
         self.create_timer(0.05, self.tick)
+        if c['rviz']:
+            self.create_timer(0.5, self.publicar_rviz)
         self.publicar_estado()
 
+    def on_estado_robot(self, msg):
+        """El puente avisa si el robot está habilitado (/robot/arrancar) o frenado."""
+        try:
+            self.habilitado = bool(json.loads(msg.data).get('habilitado'))
+        except ValueError:
+            pass
+
     def on_parametros(self, params):
-        """Cambios en vivo de cualquier parámetro numérico (sobre todo las ganancias del PD)."""
+        """Cambios en vivo de los parámetros numéricos y de los interruptores (True / False)."""
         for p in params:
-            if p.name in self.cfg and p.type_ in (Parameter.Type.DOUBLE, Parameter.Type.INTEGER):
+            numerico = (Parameter.Type.DOUBLE, Parameter.Type.INTEGER, Parameter.Type.BOOL)
+            if p.name in self.cfg and p.type_ in numerico:
                 self.cfg[p.name] = p.value
                 self.get_logger().info(f'{p.name} = {p.value}')
         self.pd.kp, self.pd.kd = self.cfg['kp_pared'], self.cfg['kd_pared']
@@ -240,15 +302,28 @@ class Pasillos(Node):
         th = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
         self.pose = (msg.pose.pose.position.x, msg.pose.pose.position.y, th)
         self.w_medida = msg.twist.twist.angular.z
+        if not self.trayecto or math.dist(self.trayecto[-1], self.pose[:2]) > 0.04:
+            self.trayecto.append(self.pose[:2])
+            del self.trayecto[:-5000]
 
     def on_sonar(self, lado, valor):
         self.son[lado].agregar(valor)
         if self.estado == 'AVANZAR' and lado != 'frente' and self.frenar_en is None \
                 and self.recorrido() >= self.cfg['salir_interseccion']:
-            if self.abertura.actualizar(lado, self.son[lado].valor()):
-                self.frenar_en = self.recorrido() + self.cfg['avance_extra']
-                self.get_logger().info(f'Se abrió la {lado}: freno en '
-                                       f"{self.cfg['avance_extra'] * 100:.0f} cm")
+            cerca = self.cerca_de_junta()
+            if self.abertura.actualizar(lado, self.son[lado].valor(), cerca,
+                                        self.cfg['abertura_clara']):
+                extra = self.cfg['avance_extra_cerca'] if cerca else self.cfg['avance_extra']
+                self.frenar_en = self.recorrido() + extra
+                self.get_logger().info(f'Se abrió la {lado}: freno en {extra * 100:.0f} cm')
+
+    def cerca_de_junta(self):
+        """Volviendo por el camino anotado y a menos de vuelta_cerca_junta m de la próxima."""
+        if self.modo != 'VOLVER' or self.cfg['volver'] != 'pila' or self.pose is None \
+                or not 0 <= self.j_idx < len(self.juntas):
+            return False
+        return math.dist(self.pose[:2], self.juntas[self.j_idx][0]) \
+            <= self.cfg['vuelta_cerca_junta']
 
     def busca(self):
         cols = self.cfg['colores']
@@ -269,7 +344,7 @@ class Pasillos(Node):
             return
         col = self.busca()
         ahora = time.time()
-        for f in d.get('flechas', []):
+        for f in (d.get('flechas', []) if self.modo == 'BUSCAR' else []):
             caja = f.get('caja')
             if f.get('color') != col or not caja or caja[3] < 2 or \
                     f.get('conf', 1.0) < self.cfg['conf_flecha']:
@@ -287,8 +362,11 @@ class Pasillos(Node):
             lat = lateral_cubo(err, c['distancia'], self.cfg['fx'], self.cfg['ancho_imagen'],
                                self.cfg['centro_cubo'])
             self.cubo = (ahora, c['distancia'], err, lat)
+            if self.modo == 'BUSCAR':
+                self.cubo_visto = (ahora, 'derecha' if err > 0 else 'izquierda')
             self.cubo_cerca = c['distancia'] < self.cfg['cubo_cerca']
-            if ahora - self.t_log_cubo > 2.0:
+            if ahora - self.t_log_cubo > 2.0 and self.modo == 'BUSCAR' \
+                    and self.estado not in ('CARGAR', 'FINAL', 'ENTREGAR'):
                 self.t_log_cubo = ahora
                 lado = 'centrado' if abs(err) < self.cfg['centrado_ok'] else (
                     'a la derecha' if err > 0 else 'a la izquierda')
@@ -334,22 +412,111 @@ class Pasillos(Node):
             self.desde = self.pose[:2]
             self.frenar_en = None
             self.abertura.reiniciar()
-            self.votos.borrar()           # las flechas cuentan desde acá hasta la próxima
+            if self.conservar_votos:      # bocacalle pasada derecho: flecha de más adelante
+                self.conservar_votos = False
+            else:
+                self.votos.borrar()       # las flechas cuentan desde acá hasta la próxima
         self.publicar_estado()
+
+    def marcador(self, tipo, ns, ident, color, escala, pos, z=0.05, **kw):
+        m = Marker()
+        m.header.frame_id = 'odom'
+        m.header.stamp = self.get_clock().now().to_msg()
+        m.ns, m.id, m.type, m.action = ns, ident, tipo, Marker.ADD
+        m.pose.orientation.w = 1.0
+        if pos is not None:
+            m.pose.position.x = float(pos[0])
+            m.pose.position.y = float(pos[1])
+            m.pose.position.z = float(z)
+        m.scale.x, m.scale.y, m.scale.z = (float(v) for v in escala)
+        m.color = ColorRGBA(r=float(color[0]), g=float(color[1]), b=float(color[2]),
+                            a=float(color[3]) if len(color) > 3 else 1.0)
+        for k, v in kw.items():
+            setattr(m, k, v)
+        return m
+
+    def publicar_rviz(self):
+        """Lo que va anotando el robot, para RViz (marco 'odom'): /nav/pasillos_rviz."""
+        if self.pose is None:
+            return
+        from geometry_msgs.msg import Point
+        borrar = Marker()
+        borrar.action = Marker.DELETEALL
+        ms = [borrar]
+        pts = lambda lista: [Point(x=float(p[0]), y=float(p[1]), z=0.02) for p in lista]  # noqa
+        colores = {'rojo': (1.0, 0.1, 0.1), 'verde': (0.1, 0.9, 0.1), 'azul': (0.2, 0.3, 1.0)}
+        if self.trayecto:                                   # por dónde pasó (gris)
+            ms.append(self.marcador(Marker.LINE_STRIP, 'trayecto', 0, (0.7, 0.7, 0.7, 0.8),
+                                    (0.012, 0, 0), None, points=pts(self.trayecto)))
+        if self.inicio:                                     # inicio y entrada
+            ms.append(self.marcador(Marker.CUBE, 'inicio', 0, (0.0, 0.8, 0.2),
+                                    (0.18, 0.18, 0.04), self.inicio))
+            ms.append(self.marcador(Marker.TEXT_VIEW_FACING, 'inicio', 1, (1, 1, 1),
+                                    (0, 0, 0.1), self.inicio, z=0.25, text='INICIO'))
+        if self.entrada:
+            ms.append(self.marcador(Marker.CUBE, 'inicio', 2, (1.0, 0.5, 0.0),
+                                    (0.1, 0.25, 0.04), self.entrada))
+        camino = [self.inicio] if self.inicio else []         # el camino bueno (verde)
+        camino += [pos for _, pos in self.ruta.pasos]
+        camino.append(self.pose[:2])
+        ms.append(self.marcador(Marker.LINE_STRIP, 'camino_bueno', 0, (0.1, 1.0, 0.2, 0.9),
+                                (0.03, 0, 0), None, points=pts(camino)))
+        for i, (pos, hacia, modo) in enumerate(self.cruces_viz):   # cada decisión
+            color = ((1.0, 0.1, 0.1) if hacia == 'atras' else (0.0, 0.9, 0.9) if modo == 'VOLVER'
+                     else (1.0, 0.85, 0.0) if hacia != 'frente' else (0.3, 0.5, 1.0))
+            ms.append(self.marcador(Marker.SPHERE, 'cruces', i, color, (0.1, 0.1, 0.1), pos))
+            ms.append(self.marcador(Marker.TEXT_VIEW_FACING, 'cruces_texto', i, (1, 1, 1),
+                                    (0, 0, 0.09), pos, z=0.2, text=hacia.upper()))
+        for i, (color, pos) in enumerate(self.cubos_viz):          # cubos cargados
+            ms.append(self.marcador(Marker.CUBE, 'cubos', i, colores.get(color, (1, 1, 1)),
+                                    (0.06, 0.06, 0.06), pos, z=0.05))
+        x, y, th = self.pose                                       # el robot y su estado
+        flecha = self.marcador(Marker.ARROW, 'robot', 0, (1.0, 1.0, 1.0), (0.3, 0.06, 0.06),
+                               (x, y), z=0.08)
+        flecha.pose.orientation.z, flecha.pose.orientation.w = math.sin(th / 2), math.cos(th / 2)
+        ms.append(flecha)
+        lleva = f' llevando {self.llevando}' if self.llevando else ''
+        texto = (f'{self.modo} {self.busca() or "-"}{lleva} | {self.estado}\n'
+                 f'ruta: {self.ruta.texto()}')
+        if self.modo == 'VOLVER':
+            texto += f'\nvolviendo: {self.plan_i}/{len(self.plan)}' + (
+                ' (por odometría)' if self.desfase else '')
+        ms.append(self.marcador(Marker.TEXT_VIEW_FACING, 'estado', 0, (1.0, 1.0, 0.6),
+                                (0, 0, 0.12), (x, y), z=0.5, text=texto))
+        self.pub_rviz.publish(MarkerArray(markers=ms))
 
     def publicar_estado(self):
         d = {'estado': self.estado, 'busca': self.busca(), 'decision': self.ultima,
-             'navegador': 'pasillos'}
+             'navegador': 'pasillos', 'modo': self.modo, 'llevando': self.llevando}
         self.pub_estado.publish(String(data=json.dumps(d)))
 
     # ---------- máquina de estados ----------
 
     def tick(self):
         e = self.estado
+        if self.modo == 'VOLVER' and self.inicio and self.pose \
+                and e in ('AVANZAR', 'INTERSECCION') \
+                and math.dist(self.pose[:2], self.inicio) < self.cfg['radio_llegada']:
+            self.mover(0.0, 0.0)
+            self.entrega_ok = False
+            self.get_logger().warn(f'Llegué al inicio: dejo el cubo {self.llevando}. Para seguir: '
+                                   'ros2 topic pub --once /carga/listo std_msgs/msg/Empty '
+                                   f"(o solo en {self.cfg['espera_entrega']:.0f} s)")
+            self.cambiar('ENTREGAR')
+            return
+        if e != 'ESPERA' and self.habilitado is False:
+            return                      # robot frenado (/robot/parar): pausa, no decide ni aprende
         if e == 'ESPERA':
-            if self.pose is not None and all(s.lleno() for s in self.son.values()):
+            # Espera el /robot/arrancar: el inicio, el rumbo de referencia y la entrada se fijan
+            # ACÁ y no al lanzar, porque entre una cosa y otra se acomoda el robot a mano (si no
+            # se fijaban con el robot mal puesto y toda la corrida quedaba corrida)
+            # (si no llega nunca el estado del puente, p. ej. sin puente, sigue a los 6 s)
+            listo = self.habilitado is True or (
+                self.habilitado is None and time.time() - self.t_nodo > 6.0)
+            if listo and self.pose is not None and all(s.lleno() for s in self.son.values()):
                 self.base = self.rumbo_obj = rumbo_objetivo(self.pose[2], self.pose[2], 'frente')
                 x, y, th = self.pose
+                self.inicio = (x, y)
                 atras = self.cfg['entrada_atras']
                 self.entrada = (x - atras * math.cos(th), y - atras * math.sin(th))
                 self.get_logger().info('Sensores listos: avanzo por el pasillo '
@@ -376,6 +543,8 @@ class Pasillos(Node):
             self.tick_desplazar()
         elif e == 'RETROCEDER':
             self.tick_retroceder()
+        elif e == 'ENTREGAR':
+            self.tick_entregar()
         elif e == 'ASENTAR':
             self.tick_asentar()
         elif e == 'RETRO_GIRO':
@@ -396,29 +565,33 @@ class Pasillos(Node):
                                    f'({self.cubo[1]:.2f} m)')
             self.cambiar('ACERCAR')
             return
-        if self.entrada and self.recorrido() > 0.10 and va_a_la_entrada(
+        if self.modo == 'BUSCAR' and self.entrada and self.recorrido() > 0.10 and va_a_la_entrada(
                 self.pose[:2], self.pose[2], self.entrada, c['barrera_entrada']):
             self.mover(0.0, 0.0)
             self.get_logger().info('Llego a la entrada: no salgo, doy media vuelta')
+            self.ruta.registrar('atras', 0, self.pose[:2])
             self.rumbo_obj = rumbo_objetivo(self.base, self.pose[2], 'atras')
             self.cambiar('GIRAR')
             return
         if frente < c['parar_frente'] + c['distancia_frenado'] or frente < c['frenar_ya']:
             self.mover(0.0, 0.0)
+            self.parada_por = 'frente'
             self.cambiar('INTERSECCION')
             return
         if self.frenar_en is not None and self.recorrido() >= self.frenar_en:
             self.mover(0.0, 0.0)
+            self.parada_por = 'lado'
             self.cambiar('INTERSECCION')
             return
         # Cerca de la pared de enfrente, más despacio: frena en menos distancia
-        v = c['vel_lineal'] if frente > c['zona_lenta'] else c['vel_lenta']
+        lento = frente <= c['zona_lenta'] or self.cerca_de_junta()
+        v = c['vel_lenta'] if lento else c['vel_lineal']
         self.mover(self.velocidad(v), self.w_pasillo())
 
     def cubo_a_la_vista(self, limite=None):
         """Cubo buscado visto hace menos de perder_cubo s y más cerca que limite (cubo_ver)."""
         limite = self.cfg['cubo_ver'] if limite is None else limite
-        return (not self.cubo_ignorado and self.cubo is not None
+        return (self.modo == 'BUSCAR' and not self.cubo_ignorado and self.cubo is not None
                 and time.time() - self.cubo[0] <= self.cfg['perder_cubo']
                 and self.cubo[1] < limite)
 
@@ -569,9 +742,10 @@ class Pasillos(Node):
 
     def tick_final(self):
         """
-        Derecho hasta quedar a frente_cubo (sonar) del cubo, centrándolo con la cámara.
+        Último tramo hasta quedar a frente_cubo (sonar) del cubo, centrándolo.
 
-        El rumbo del pasillo manda; la cámara solo corrige un poco para que quede centrado.
+        Apunta a la línea del cubo con un ángulo que se achica al acercarse: llega centrado y
+        casi alineado con el pasillo.
         """
         c = self.cfg
         visto = self.cubo is not None and time.time() - self.cubo[0] <= 0.5
@@ -586,15 +760,24 @@ class Pasillos(Node):
             self.en_maniobra = False
             self.cambiar('CARGAR')
             return
-        w = self.w_rumbo(self.rumbo_pasillo)
+        objetivo = 0.0
         if visto:
-            w += -c['k_cubo_final'] * self.cubo[2]            # cubo a la derecha: girar a la der.
+            # Sigue corrigiendo el costado: apunta a la línea del cubo con un ángulo que se
+            # achica al acercarse (tope ang_final_cubo, que también baja con la distancia), así
+            # llega centrado y casi derecho. Antes se enderezaba y arrastraba el corrimiento.
+            _, dist, _, lat = self.cubo
+            phi = ang_dif(self.pose[2], self.rumbo_pasillo)
+            lateral = lat * math.cos(phi) + dist * math.sin(phi) - c['offset_brazo']
+            falta = max(dist * math.cos(phi) - 0.10, 0.08)
+            tope = math.radians(c['ang_final_cubo']) * min(1.0, dist / 0.35)
+            objetivo = max(-tope, min(tope, math.atan2(lateral, falta)))
+        w = self.w_rumbo(self.rumbo_pasillo + objetivo)
         # la cámara nunca lo lleva contra una pared: un costado muy cerca, se aleja
         if self.dist('izquierda') < c['lado_min_s']:
             w = -0.4
         elif self.dist('derecha') < c['lado_min_s']:
             w = 0.4
-        self.mover(c['vel_lenta'] * 0.7, limitar(w, 0.4))
+        self.mover(c['vel_lenta'] * 0.7, limitar(w, 0.6))
 
     def decidir(self):
         c = self.cfg
@@ -604,6 +787,18 @@ class Pasillos(Node):
             return
         dist = {lado: self.dist(lado) for lado in LADOS}
         paso = abiertos(dist, c['umbral_pared'])
+        if self.modo == 'VOLVER':
+            self.decidir_volver(dist, paso)
+            return
+        if not any(paso.values()) and self.cubo_visto \
+                and time.time() - self.cubo_visto[0] <= c['cubo_en_fondo']:
+            lado = self.cubo_visto[1]
+            self.cubo_visto = None
+            self.get_logger().info(f'Fondo sin salida y vi el cubo {self.busca()} hace poco: '
+                                   f'retrocedo y giro a la {lado} a buscarlo')
+            self.rumbo_obj = rumbo_objetivo(self.base, self.pose[2], lado)
+            self.cambiar('RETRO_GIRO')      # atrás un poco: el cubo queda cerca, no lo roza
+            return
         evitada = [lado for lado in LADOS if paso[lado] and self.entrada and c['radio_entrada']
                    > 0 and va_a_la_entrada(
             self.pose[:2], rumbo_objetivo(self.base, self.pose[2], lado), self.entrada,
@@ -615,6 +810,12 @@ class Pasillos(Node):
             evitada = []
         giro, fuente = None, ''
         vista = self.votos.mayoria(time.time())
+        if vista and c['flecha_bocacalle'] and self.parada_por == 'lado' and paso['frente']:
+            # Frenó por una bocacalle lateral con paso libre adelante: la flecha que vio es de la
+            # pared del fondo, o sea de la intersección de más adelante. No se usa ni se borra.
+            self.get_logger().info('Bocacalle lateral: la flecha es de más adelante, la guardo')
+            self.conservar_votos = True
+            vista = None
         if vista:
             n = self.votos.conteo(time.time())
             giro, fuente = vista, (f"flecha {self.busca()} vista: {n['izquierda']} izq / "
@@ -630,6 +831,9 @@ class Pasillos(Node):
         veces = {lado: self.memoria.veces(pos, k_de(lado)) for lado in LADOS}
         hacia = decidir(paso, giro, c['mano'], dist, c['lejos'], veces)
         self.memoria.registrar(pos, k_de(hacia))
+        k_ll = round(ang_dif(self.pose[2], self.base) / (math.pi / 2)) % 4
+        self.ruta.registrar(hacia, sum(1 for lado in LADOS if paso[lado]), pos, k_ll)
+        self.cruces_viz.append((pos, hacia, 'BUSCAR'))
         motivo = fuente if giro and giro == hacia else f"mano {c['mano']}"
         libres_lejos = [lado for lado in LADOS if paso[lado] and dist[lado] > c['lejos']]
         if libres_lejos and hacia not in libres_lejos and not (giro and giro == hacia):
@@ -648,9 +852,86 @@ class Pasillos(Node):
         self.ultima = hacia
         self.get_logger().info(
             f"Intersección: frente {dist['frente']:.2f} izq {dist['izquierda']:.2f} "
-            f"der {dist['derecha']:.2f} m -> {hacia.upper()} ({motivo})")
+            f"der {dist['derecha']:.2f} m -> {hacia.upper()} ({motivo})  [ruta: "
+            f'{self.ruta.texto()}]')
         self.rumbo_obj = rumbo_objetivo(self.base, self.pose[2], hacia)
         self.cambiar('AVANZAR' if hacia == 'frente' else 'GIRAR')
+
+    def decidir_volver(self, dist, paso):
+        """Con un cubo: por el camino anotado al revés, o la salida que más acerca al inicio."""
+        pos = self.pose[:2]
+        if self.cfg['volver'] == 'pila' and not self.desfase:
+            k_act = round(ang_dif(self.pose[2], self.base) / (math.pi / 2)) % 4
+            hacia, idx, conocida = paso_de_vuelta_pos(
+                self.juntas, self.j_idx, pos, k_act, paso, self.cfg['radio_junta'])
+            if hacia is not None:
+                self.j_idx = idx
+                self.plan_i = len(self.juntas) - 1 - idx
+                donde = 'reconozco la intersección' if conocida else 'parada ajena al camino'
+                self.get_logger().info(
+                    f'Volviendo ({donde}, {self.plan_i}/{len(self.juntas)}): '
+                    f"frente {dist['frente']:.2f} izq {dist['izquierda']:.2f} der "
+                    f"{dist['derecha']:.2f} m -> {hacia.upper()}")
+                self.cruces_viz.append((pos, hacia, 'VOLVER'))
+                self.ultima = hacia
+                self.rumbo_obj = rumbo_objetivo(self.base, self.pose[2], hacia)
+                self.cambiar('AVANZAR' if hacia == 'frente' else 'GIRAR')
+                return
+        rumbos = {lado: rumbo_objetivo(self.base, self.pose[2], lado) for lado in LADOS}
+
+        def k_de(lado):         # también 'atras' (callejón sin salida)
+            rumbo = rumbos[lado] if lado in rumbos else \
+                rumbo_objetivo(self.base, self.pose[2], lado)
+            return round(ang_dif(rumbo, self.base) / (math.pi / 2)) % 4
+        veces = {lado: self.memoria_volver.veces(pos, k_de(lado)) for lado in LADOS}
+        if self.cfg['volver'] == 'pila':
+            # perdido o sin camino anotado: mano IZQUIERDA (la ida fue con la derecha, así que
+            # recorre el mismo contorno al revés: llega a la entrada sin importar dónde está)
+            hacia = decidir(paso, None, 'izquierda', dist, self.cfg['lejos'], veces)
+            metodo = 'mano izquierda'
+        else:
+            hacia = elegir_hacia_casa(paso, rumbos, pos, self.inicio, veces)
+            metodo = 'odometría'
+        self.memoria_volver.registrar(pos, k_de(hacia))
+        self.cruces_viz.append((pos, hacia, 'VOLVER'))
+        falta = math.dist(pos, self.inicio)
+        self.ultima = hacia
+        self.get_logger().info(
+            f"Volviendo ({metodo}, faltan {falta:.1f} m): frente {dist['frente']:.2f} izq "
+            f"{dist['izquierda']:.2f} der {dist['derecha']:.2f} m -> {hacia.upper()}")
+        self.rumbo_obj = rumbo_objetivo(self.base, self.pose[2], hacia)
+        self.cambiar('AVANZAR' if hacia == 'frente' else 'GIRAR')
+
+    def tick_entregar(self):
+        """Quieto dejando el cubo; después se pone mirando hacia adentro y sigue con el próximo."""
+        c = self.cfg
+        self.mover(0.0, 0.0)
+        if not self.entrega_ok and time.time() - self.t_estado < c['espera_entrega']:
+            return
+        self.get_logger().info(f'Cubo {self.llevando} entregado')
+        self.llevando = None
+        self.modo = 'BUSCAR'
+        self.buscando += 1
+        self.cubo = None
+        self.cubo_cerca = False
+        self.votos.borrar()
+        self.memoria = MemoriaCruces(c['radio_cruce'])
+        self.ruta = RutaPila()                # empieza un camino nuevo
+        self.plan, self.plan_i, self.desfase = [], 0, False
+        self.juntas, self.j_idx = [], -1
+        self.cruces_viz = []
+        if self.busca() is None:
+            self.get_logger().info('Entregué los tres cubos: MISIÓN COMPLETA')
+            self.cambiar('TERMINADO')
+            return
+        # El inicio se vuelve a tomar donde está: corrige la deriva de la odometría
+        self.inicio = self.pose[:2]
+        self.entrada = (self.inicio[0] - c['entrada_atras'] * math.cos(self.base),
+                        self.inicio[1] - c['entrada_atras'] * math.sin(self.base))
+        self.get_logger().info(f'Salgo a buscar el cubo {self.busca()}')
+        self.rumbo_obj = self.base               # mirando hacia adentro del laberinto
+        self.despues_giro = 'AVANZAR'
+        self.cambiar('GIRAR')
 
     def tick_girar(self):
         c = self.cfg
@@ -699,7 +980,13 @@ class Pasillos(Node):
         err = ang_dif(self.rumbo_obj, self.pose[2])
         if self.giro_total and self.giro_total > math.radians(30) and self.correcciones == 0:
             pasado = -self.sentido_giro * math.degrees(err)    # > 0: se pasó
-            nuevo = max(3.0, min(35.0, c['anticipo_giro_grados'] + 0.5 * pasado))
+            if c['anticipo_suave']:
+                # Corrige despacio (30 %) y descarta lo raro: el error mide con mucho ruido
+                nuevo = c['anticipo_giro_grados']
+                if abs(pasado) < 25.0:
+                    nuevo = max(8.0, min(25.0, nuevo + 0.3 * pasado))
+            else:
+                nuevo = max(3.0, min(35.0, c['anticipo_giro_grados'] + 0.5 * pasado))
             self.get_logger().info(f'Giro de {math.degrees(self.giro_total):.0f}°: me pasé '
                                    f'{pasado:+.1f}°. Anticipo {c["anticipo_giro_grados"]:.1f} '
                                    f'-> {nuevo:.1f}°')
@@ -734,14 +1021,30 @@ class Pasillos(Node):
             col = self.busca()
             self.get_logger().info(f'Cubo {col}: ' + ('listo' if self.carga else 'no se pudo'))
             self.carga = None
-            self.buscando += 1
             self.cubo_cerca = False
             self.cubo = None
-            if self.busca() is None:
-                self.get_logger().info('Busqué los tres colores: TERMINADO')
-                self.cambiar('TERMINADO')
+            self.cubos_viz.append((col, self.pose[:2]))
+            if self.cfg['volver'] == 'no':
+                self.buscando += 1
+                if self.busca() is None:
+                    self.get_logger().info('Busqué los tres colores: TERMINADO')
+                    self.cambiar('TERMINADO')
+                    return
+                self.get_logger().info(f'Ahora busco el cubo {self.busca()}: doy media vuelta')
+                self.rumbo_obj = rumbo_objetivo(self.base, self.pose[2], 'atras')
+                self.cambiar('GIRAR')
                 return
-            self.get_logger().info(f'Ahora busco el cubo {self.busca()}: doy media vuelta')
+            self.llevando = col
+            self.modo = 'VOLVER'
+            self.memoria_volver = MemoriaCruces(self.cfg['radio_cruce'])
+            self.plan, self.plan_i = self.ruta.para_volver(), 0
+            self.juntas = self.ruta.juntas()
+            self.j_idx = len(self.juntas) - 1
+            self.desfase = self.cfg['volver'] != 'pila'
+            self.get_logger().info(f'Camino anotado al cubo {col}: {self.ruta.texto()}')
+            como = self.cfg['volver']
+            self.get_logger().info(
+                f'Vuelvo al inicio con el cubo {col} ({como}): doy media vuelta')
             self.rumbo_obj = rumbo_objetivo(self.base, self.pose[2], 'atras')
             self.cambiar('GIRAR')
 

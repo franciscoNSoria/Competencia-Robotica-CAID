@@ -2,8 +2,9 @@
 import math
 
 from caid_navigation.pasillos import abiertos, ControlPared, decidir, DetectorAbertura, \
-    direccion_flecha, lateral_cubo, Mediana, MemoriaCruces, MemoriaPared, plan_alineacion, \
-    rumbo_objetivo, va_a_la_entrada, VotosFlecha
+    direccion_flecha, elegir_hacia_casa, lateral_cubo, Mediana, MemoriaCruces, MemoriaPared, \
+    paso_de_vuelta, paso_de_vuelta_pos, plan_alineacion, rumbo_objetivo, RutaPila, \
+    va_a_la_entrada, VotosFlecha
 import pytest
 
 
@@ -211,3 +212,129 @@ def test_votos_flecha_tres_direcciones():
 def test_flecha_hacia_adelante_sigue_derecho():
     paso = {'frente': True, 'izquierda': True, 'derecha': True}
     assert decidir(paso, 'frente') == 'frente'       # antes doblaba por la regla de la mano
+
+
+def test_volver_elige_la_salida_hacia_el_inicio():
+    # En (2, 1) mirando a +x; el inicio está en (0, 0): atrás a la izquierda... la mejor
+    # salida libre es la que apunta a -y o a -x.
+    rumbos = {'frente': 0.0, 'izquierda': math.pi / 2, 'derecha': -math.pi / 2}
+    paso = {'frente': True, 'izquierda': True, 'derecha': True}
+    assert elegir_hacia_casa(paso, rumbos, (2.0, 1.0), (0.0, 0.0)) == 'derecha'   # va a -y
+    # si la derecha ya se usó volviendo, prueba otra (Trémaux)
+    assert elegir_hacia_casa(paso, rumbos, (2.0, 1.0), (0.0, 0.0),
+                             {'derecha': 1}) in ('frente', 'izquierda')
+    assert elegir_hacia_casa({'frente': False, 'izquierda': False, 'derecha': False},
+                             rumbos, (2.0, 1.0), (0.0, 0.0)) == 'atras'
+
+
+def test_ruta_no_anota_lo_forzado():
+    r = RutaPila()
+    assert not r.registrar('frente', 1, (0, 0))      # solo se podía seguir derecho
+    assert r.registrar('derecha', 1, (1, 0))         # una esquina sí (hay que girar)
+    assert r.registrar('frente', 3, (2, 0))          # pasar derecho con alternativas, sí
+    assert [h for h, _ in r.pasos] == ['derecha', 'frente']
+
+
+def test_ruta_elimina_el_callejon():
+    # junción: izquierda -> esquina derecha -> callejón (B) -> esquina izquierda al volver ->
+    # en la junción sigue derecho. Neto: en la junción, un giro a la derecha.
+    r = RutaPila()
+    r.registrar('izquierda', 3, (0, 0))
+    r.registrar('derecha', 1, (1, 0))
+    r.registrar('atras', 0, (2, 0))
+    r.registrar('izquierda', 1, (1, 0))
+    r.registrar('frente', 2, (0, 0))
+    assert [h for h, _ in r.pasos] == ['derecha']
+
+
+def test_ruta_callejon_simple():
+    # derecha, callejón, derecha de vuelta... L B R = B ; S B S = B ; L B L = S
+    r = RutaPila()
+    r.registrar('izquierda', 2, (0, 0))
+    r.registrar('atras', 0, (1, 0))
+    r.registrar('izquierda', 2, (0, 0))
+    assert [h for h, _ in r.pasos] == ['frente']     # L B L = S
+
+
+def test_ruta_para_volver_es_al_reves_y_cambiado():
+    r = RutaPila()
+    r.registrar('derecha', 2, (0, 0))
+    r.registrar('frente', 3, (1, 0))
+    r.registrar('izquierda', 2, (2, 0))
+    assert r.para_volver() == ['derecha', 'frente', 'izquierda']
+    assert r.texto() == 'DER FRENTE IZQ'
+
+
+def test_paso_de_vuelta():
+    plan = ['derecha', 'frente']
+    todo = {'izquierda': True, 'frente': True, 'derecha': True}
+    assert paso_de_vuelta(plan, 0, todo) == ('derecha', True)
+    # solo se puede seguir derecho: no consume
+    assert paso_de_vuelta(plan, 1, {'izquierda': False, 'frente': True, 'derecha': False}) \
+        == ('frente', False)
+    # esquina: consume y tiene que coincidir
+    assert paso_de_vuelta(['izquierda'], 0, {'izquierda': True, 'frente': False,
+                                             'derecha': False}) == ('izquierda', True)
+    # bocacalle ajena: el lado que toca es pared pero se puede seguir derecho: sigue, sin consumir
+    assert paso_de_vuelta(['derecha'], 0, {'izquierda': True, 'frente': True,
+                                           'derecha': False}) == ('frente', False)
+    # desfase: la decisión que toca no tiene paso y tampoco se sigue derecho
+    assert paso_de_vuelta(['derecha'], 0, {'izquierda': True, 'frente': False,
+                                           'derecha': False}) == (None, False)
+    assert paso_de_vuelta([], 0, todo) == (None, False)
+
+
+def test_paso_de_vuelta_pos_reconoce_las_esquinas_por_posicion():
+    # ida: al norte hasta (0, 1) [llegó con k=0]; al este hasta (1.5, 1) [llegó con k=3]
+    juntas = [((0.0, 1.0), 0), ((1.5, 1.0), 3)]
+    todo = {'izquierda': True, 'frente': False, 'derecha': False}
+    # vuelve con k=0 (al norte) a la segunda esquina: tiene que salir hacia el oeste (izquierda)
+    assert paso_de_vuelta_pos(juntas, 1, (1.5, 1.1), 0, todo, 0.5) == ('izquierda', 0, True)
+    # después llega a la primera con k=1 (al oeste): sale al sur = izquierda otra vez
+    assert paso_de_vuelta_pos(juntas, 0, (0.1, 1.0), 1, todo, 0.5) == ('izquierda', -1, True)
+
+
+def test_paso_de_vuelta_pos_parada_ajena_no_pierde_el_plan():
+    juntas = [((0.0, 1.0), 0), ((1.5, 1.0), 3)]
+    libres = {'izquierda': False, 'frente': True, 'derecha': True}
+    assert paso_de_vuelta_pos(juntas, 1, (0.8, 1.0), 1, libres, 0.5) == ('frente', 1, False)
+    # esquina cerrada de un solo lado y lejos de todo: la única salida
+    solo_der = {'izquierda': False, 'frente': False, 'derecha': True}
+    assert paso_de_vuelta_pos(juntas, 1, (0.8, 1.0), 1, solo_der, 0.5) == ('derecha', 1, False)
+    # dos salidas y sin reconocer: elige el otro método
+    dos = {'izquierda': True, 'frente': False, 'derecha': True}
+    assert paso_de_vuelta_pos(juntas, 1, (0.8, 1.0), 1, dos, 0.5) == (None, 1, False)
+
+
+def test_paso_de_vuelta_pos_salta_las_que_no_vio_y_no_gira_hacia_pared():
+    juntas = [((0.0, 1.0), 0), ((1.5, 1.0), 3)]
+    # espera la segunda pero está en la primera: la reconoce igual
+    todo = {'izquierda': True, 'frente': False, 'derecha': False}
+    assert paso_de_vuelta_pos(juntas, 1, (0.0, 1.0), 1, todo, 0.5)[2] is True
+    # la salida que toca (izquierda) es pared: sigue derecho si puede, y si no no gira por otra
+    frente = {'izquierda': False, 'frente': True, 'derecha': False}
+    assert paso_de_vuelta_pos(juntas, 1, (1.5, 1.0), 0, frente, 0.5) == ('frente', 1, False)
+    solo_der = {'izquierda': False, 'frente': False, 'derecha': True}
+    assert paso_de_vuelta_pos(juntas, 1, (1.5, 1.0), 0, solo_der, 0.5) == (None, 1, False)
+
+
+def test_rutapila_guarda_el_rumbo_de_llegada():
+    r = RutaPila()
+    r.registrar('derecha', 2, (0, 1), 0)
+    r.registrar('derecha', 2, (1.5, 1), 3)
+    assert r.juntas() == [((0.0, 1.0), 0), ((1.5, 1.0), 3)]
+
+
+def test_detector_abertura_cerca_de_una_junta_conocida_no_exige_pared_previa():
+    # lo que midió el sonar izquierdo en la vuelta: 0,6 m (nunca "pared") y después la boca abierta
+    lecturas = [0.60, 0.59, 0.68, 0.60, 0.96, 0.98, 1.29, 1.29]
+    normal = DetectorAbertura(0.5)
+    assert not any(normal.actualizar('izquierda', v) for v in lecturas)       # no la detectaba
+    cerca = DetectorAbertura(0.5)
+    hechos = [cerca.actualizar('izquierda', v, cerca=True) for v in lecturas]
+    assert hechos.index(True) == 6                                            # la confirma
+    # un pasillo algo ancho (0,6-0,8) no se confunde con una abertura
+    ancho = DetectorAbertura(0.5)
+    assert not any(ancho.actualizar('izquierda', v, cerca=True) for v in [0.6, 0.7, 0.8] * 5)
+    # lejos de la junta: igual que antes
+    assert not DetectorAbertura(0.5).actualizar('izquierda', 1.5, cerca=False)
