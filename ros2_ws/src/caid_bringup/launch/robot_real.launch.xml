@@ -17,6 +17,9 @@
        description="m: más cerca que esto = pared a ese lado (centrado: costado ~0,26; sin pared ~0,93)"/>
   <arg name="vel_lineal" default="0.20" description="m/s al avanzar"/>
   <arg name="mano" default="derecha" description="sin flecha: primera abertura de este lado (derecha / izquierda)"/>
+  <arg name="volver" default="pila"
+       description="con un cubo cargado: 'pila' (camino anotado al revés), 'odometria' o 'no' (no vuelve)"/>
+  <arg name="ver_rviz" default="false" description="true abre RViz con lo que va anotando el robot"/>
   <arg name="celdas" default="false" description="true = explorador por grilla en vez del navegador por pasillos"/>
   <arg name="espera_carga" default="15.0"
        description="s quieto frente a un cubo antes de seguir (0 = hasta /carga/listo)"/>
@@ -65,7 +68,12 @@
     <param name="umbral_pared" value="$(var umbral_pared)"/>
     <param name="vel_lineal" value="$(var vel_lineal)"/>
     <param name="mano" value="$(var mano)"/>
+    <param name="volver" value="$(var volver)"/>
   </node>
+
+  <!-- RViz: el recorrido, cada intersección con su decisión, el camino bueno (verde), los cubos -->
+  <node pkg="rviz2" exec="rviz2" name="rviz2" output="log" if="$(var ver_rviz)"
+        args="-d $(find-pkg-share caid_navigation)/rviz/pasillos.rviz"/>
 
   <!-- O el explorador por grilla de la simulación (celdas:=true) -->
   <node pkg="caid_navigation" exec="explorador" name="explorador" output="screen"
