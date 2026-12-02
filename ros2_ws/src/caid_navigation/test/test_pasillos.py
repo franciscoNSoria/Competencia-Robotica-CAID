@@ -323,3 +323,18 @@ def test_rutapila_guarda_el_rumbo_de_llegada():
     r.registrar('derecha', 2, (0, 1), 0)
     r.registrar('derecha', 2, (1.5, 1), 3)
     assert r.juntas() == [((0.0, 1.0), 0), ((1.5, 1.0), 3)]
+
+
+def test_detector_abertura_cerca_de_una_junta_conocida_no_exige_pared_previa():
+    # lo que midió el sonar izquierdo en la vuelta: 0,6 m (nunca "pared") y después la boca abierta
+    lecturas = [0.60, 0.59, 0.68, 0.60, 0.96, 0.98, 1.29, 1.29]
+    normal = DetectorAbertura(0.5)
+    assert not any(normal.actualizar('izquierda', v) for v in lecturas)       # no la detectaba
+    cerca = DetectorAbertura(0.5)
+    hechos = [cerca.actualizar('izquierda', v, cerca=True) for v in lecturas]
+    assert hechos.index(True) == 6                                            # la confirma
+    # un pasillo algo ancho (0,6-0,8) no se confunde con una abertura
+    ancho = DetectorAbertura(0.5)
+    assert not any(ancho.actualizar('izquierda', v, cerca=True) for v in [0.6, 0.7, 0.8] * 5)
+    # lejos de la junta: igual que antes
+    assert not DetectorAbertura(0.5).actualizar('izquierda', 1.5, cerca=False)

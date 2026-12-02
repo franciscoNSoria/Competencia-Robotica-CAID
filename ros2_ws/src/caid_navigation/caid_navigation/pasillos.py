@@ -85,13 +85,21 @@ class DetectorAbertura:
         self.hubo_pared = {'izquierda': False, 'derecha': False}
         self.libres = {'izquierda': 0, 'derecha': 0}
 
-    def actualizar(self, lado, distancia):
-        """Suma una lectura de un costado. Devuelve True la vez que se confirma la abertura."""
+    def actualizar(self, lado, distancia, cerca=False, abierto=0.9):
+        """
+        Suma una lectura de un costado. Devuelve True la vez que se confirma la abertura.
+
+        cerca: el robot está cerca de una intersección que ya sabe que va a encontrar (volviendo
+        por el camino anotado). Ahí una abertura claramente libre (más de 'abierto' m) vale
+        aunque antes no haya visto pared: con la pared algo lejos (más del umbral) la abertura
+        no se detectaría nunca.
+        """
         if distancia < self.umbral:
             self.hubo_pared[lado] = True
             self.libres[lado] = 0
             return False
-        if not self.hubo_pared[lado]:
+        if not self.hubo_pared[lado] and not (cerca and distancia >= abierto):
+            self.libres[lado] = 0
             return False
         self.libres[lado] += 1
         if self.libres[lado] == self.confirmar:

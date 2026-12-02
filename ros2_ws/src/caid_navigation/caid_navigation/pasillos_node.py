@@ -180,6 +180,9 @@ class Pasillos(Node):
             'centrado_ok': 0.08,        # error admitido (fracción del ancho)
             'k_cubo': 1.5,              # rad/s por fracción del ancho de error
             'vel_cubo': 0.12,           # m/s acercándose
+            'vuelta_cerca_junta': 0.55,  # m: volviendo, cerca de la próxima anotada
+            'abertura_clara': 0.75,     # m: ahí, más libre que esto vale sin pared antes
+            'avance_extra_cerca': 0.0,  # m: ahí frena en el acto (la boca mide ~35 cm) y despacio
             'radio_junta': 0.5,         # m: volviendo, una parada a menos de esto de una
             #                             intersección anotada se reconoce como esa
             'cubo_en_fondo': 12.0,      # s: en un fondo sin salida, cubo visto hace menos
@@ -307,10 +310,20 @@ class Pasillos(Node):
         self.son[lado].agregar(valor)
         if self.estado == 'AVANZAR' and lado != 'frente' and self.frenar_en is None \
                 and self.recorrido() >= self.cfg['salir_interseccion']:
-            if self.abertura.actualizar(lado, self.son[lado].valor()):
-                self.frenar_en = self.recorrido() + self.cfg['avance_extra']
-                self.get_logger().info(f'Se abrió la {lado}: freno en '
-                                       f"{self.cfg['avance_extra'] * 100:.0f} cm")
+            cerca = self.cerca_de_junta()
+            if self.abertura.actualizar(lado, self.son[lado].valor(), cerca,
+                                        self.cfg['abertura_clara']):
+                extra = self.cfg['avance_extra_cerca'] if cerca else self.cfg['avance_extra']
+                self.frenar_en = self.recorrido() + extra
+                self.get_logger().info(f'Se abrió la {lado}: freno en {extra * 100:.0f} cm')
+
+    def cerca_de_junta(self):
+        """Volviendo por el camino anotado y a menos de vuelta_cerca_junta m de la próxima."""
+        if self.modo != 'VOLVER' or self.cfg['volver'] != 'pila' or self.pose is None \
+                or not 0 <= self.j_idx < len(self.juntas):
+            return False
+        return math.dist(self.pose[:2], self.juntas[self.j_idx][0]) \
+            <= self.cfg['vuelta_cerca_junta']
 
     def busca(self):
         cols = self.cfg['colores']
@@ -571,7 +584,8 @@ class Pasillos(Node):
             self.cambiar('INTERSECCION')
             return
         # Cerca de la pared de enfrente, más despacio: frena en menos distancia
-        v = c['vel_lineal'] if frente > c['zona_lenta'] else c['vel_lenta']
+        lento = frente <= c['zona_lenta'] or self.cerca_de_junta()
+        v = c['vel_lenta'] if lento else c['vel_lineal']
         self.mover(self.velocidad(v), self.w_pasillo())
 
     def cubo_a_la_vista(self, limite=None):
