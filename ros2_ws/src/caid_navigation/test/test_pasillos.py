@@ -2,9 +2,9 @@
 import math
 
 from caid_navigation.pasillos import abiertos, ControlPared, decidir, DetectorAbertura, \
-    direccion_flecha, elegir_hacia_casa, lateral_cubo, Mediana, MemoriaCruces, MemoriaPared, \
-    paso_de_vuelta, paso_de_vuelta_pos, plan_alineacion, rumbo_objetivo, RutaPila, \
-    va_a_la_entrada, VotosFlecha
+    direccion_flecha, elegir_hacia_casa, lateral_cubo, me_pase_de_la_abertura, Mediana, \
+    MemoriaCruces, MemoriaPared, paso_de_vuelta, paso_de_vuelta_pos, plan_alineacion, \
+    rumbo_objetivo, RutaPila, va_a_la_entrada, VotosFlecha
 import pytest
 
 
@@ -338,3 +338,29 @@ def test_detector_abertura_cerca_de_una_junta_conocida_no_exige_pared_previa():
     assert not any(ancho.actualizar('izquierda', v, cerca=True) for v in [0.6, 0.7, 0.8] * 5)
     # lejos de la junta: igual que antes
     assert not DetectorAbertura(0.5).actualizar('izquierda', 1.5, cerca=False)
+
+
+def test_me_pase_de_la_abertura():
+    # lo del log: frenó por la derecha y al decidir la derecha marca 0,20 (pared): se pasó
+    dist = {'frente': 0.63, 'izquierda': 0.34, 'derecha': 0.20}
+    assert me_pase_de_la_abertura('lado', 'derecha', dist, 0.5, False)
+    # una esquina normal: al decidir el costado sigue abierto
+    assert not me_pase_de_la_abertura('lado', 'derecha', dict(dist, derecha=0.65), 0.5, False)
+    # ya retrocedió una vez en esta parada: no repite
+    assert not me_pase_de_la_abertura('lado', 'derecha', dist, 0.5, True)
+    # frenó por la pared de enfrente, no por una abertura
+    assert not me_pase_de_la_abertura('frente', None, dist, 0.5, False)
+    # con el umbral 0,35: el caso real (0,20) sí, un pasillo algo ancho (0,46) no
+    assert me_pase_de_la_abertura('lado', 'derecha', dist, 0.35, False)
+    assert not me_pase_de_la_abertura('lado', 'izquierda', {'izquierda': 0.46}, 0.35, False)
+
+
+def test_paso_de_vuelta_pos_en_una_t_confia_en_el_orden_del_camino():
+    # lo del log: T (pared adelante, izq 0,91 y der 0,90) lejos de lo anotado; el camino pedía DER
+    juntas = [((0.0, 1.0), 0), ((5.0, 5.0), 3)]
+    t = {'izquierda': True, 'frente': False, 'derecha': True}
+    # la próxima es la 0: llegó con k=0, ahora mira con k=1 -> salir con k=2 = izquierda;
+    # probamos con k_actual=3 (mirando al "sur"): salir con k=2 queda a la derecha
+    assert paso_de_vuelta_pos(juntas, 0, (3.0, 3.0), 3, t, 0.5) == ('derecha', -1, 'orden')
+    # si la salida que pide es pared (acá: al frente), no inventa: que decida otro método
+    assert paso_de_vuelta_pos(juntas, 0, (3.0, 3.0), 2, t, 0.5) == (None, 0, False)
