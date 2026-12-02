@@ -57,7 +57,7 @@ es −180° y los topes −280° y −80°: en el modelo, 0° y ±100°. Alturas
 brazo principal 80 mm, antebrazo 143 mm.
 
 El hombro usa el sentido contrario al del exportador (allá + es hacia atrás, y −80° a +85°); acá + es hacia adelante, como el
-codo, con el mismo rango físico. **Hay que comprobarlo en el robot real.**
+codo, con el mismo rango físico. Los ángulos se comprobaron en RViz (01/12); falta confirmar el sentido con el robot real.
 
 ## Cómo verlo
 
@@ -76,12 +76,13 @@ Pruebas: `colcon test --packages-select caid_description` (comprueban el árbol 
   robot real.
 - Las **garras** giran sobre ejes verticales ubicados con los datos del exportador; los engranajes que las acoplan no se modelan
   (la garra b imita a la a por `mimic`, que Gazebo no soporta: en la simulación se le manda la orden opuesta a `/sim/arm/claw_b/cmd`).
-- El brazo **no tiene colisiones** todavía.
+- El brazo tiene **cajas de colisión** (una por pieza; los dedos de las garras, en tramos), generadas por `tools/meshes/colisiones_brazo_v5.py`. Entre los eslabones del mismo robot no chocan (`self_collide` apagado); sí con cubo, columna y paredes. Las garras tienen fricción 1,5 en Gazebo.
 - La relación entre los **grados nominales de los servos y los ángulos de estas articulaciones** (la calibración del brazo
   anterior, con paralelogramo, ya no vale) hay que medirla en el robot real.
 - **Alcance a la altura de los cubos**: los cubos apoyan a la altura del 2.º piso (108,5 mm del piso), con el centro a 10 mm
-  sobre la placa de arriba. Con los límites del modelo, la punta llega hasta ~206 mm del eje del brazo a esa altura, pero **solo
-  con la pinza inclinada hacia abajo**: de 194 a 205 mm con la pinza a 30° o más, de 152 a 205 mm a 45° o más y de 69 a 205 mm
-  sin límite de inclinación. **Con la pinza horizontal no llega** (queda a ~245 mm de altura). La navegación frena con el cubo a
-  205 mm del eje (`alcance_brazo`): coincide con el máximo del brazo, sin margen. Calculado con la cinemática del modelo; falta
-  verificarlo con colisiones y en el robot.
+  sobre la placa de arriba. La punta llega de ~70 a ~200 mm del eje del brazo a esa altura, **siempre con la pinza inclinada hacia
+  abajo** (~65° de cerca y ~25° de lejos): con la pinza horizontal no llega (queda a ~245 mm de altura). La navegación frena con el
+  cubo a 205 mm del eje (`alcance_brazo`): coincide con el máximo del brazo, sin margen.
+- **Agarre simulado** (Gazebo, con colisiones; `tools/brazo/`): con la punta a 18 mm sobre la placa, el brazo levanta el cubo desde
+  150 hasta 200 mm del eje y con el cubo corrido hasta ±40 mm de costado; tolera que el cubo esté girado hasta 40° y falla a 45°
+  (le presenta una esquina a la pinza). Desde 120 mm no agarra (con la pinza a 52° los dedos chocan). Es simulación: falta el robot real.

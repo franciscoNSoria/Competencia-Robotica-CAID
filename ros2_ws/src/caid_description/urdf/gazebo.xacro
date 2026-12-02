@@ -121,6 +121,11 @@
       </plugin>
     </gazebo>
   </xacro:macro>
+  <!-- Fricción de las garras: alta, para poder sujetar el cubo (el cubo del simulador usa mu = 1) -->
+  <xacro:if value="${'$(arg arm)' != 'none'}">
+    <gazebo reference="arm_claw_a_link"><mu1>1.5</mu1><mu2>1.5</mu2></gazebo>
+    <gazebo reference="arm_claw_b_link"><mu1>1.5</mu1><mu2>1.5</mu2></gazebo>
+  </xacro:if>
   <xacro:if value="${'$(arg arm)' == 'actuated'}">
     <xacro:servo_brazo joint="arm_yaw_joint"      topic="/sim/arm/yaw/cmd"/>
     <xacro:servo_brazo joint="arm_shoulder_joint" topic="/sim/arm/shoulder/cmd"/>
