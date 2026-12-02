@@ -29,8 +29,8 @@
       <static>true</static>
       <pose>0.18844 0.00051 0.05425 0 0 0</pose>
       <link name="link">
-        <collision name="colision"><geometry><cylinder><radius>0.0175</radius><length>0.1085</length></cylinder></geometry></collision>
-        <visual name="visual"><geometry><cylinder><radius>0.0175</radius><length>0.1085</length></cylinder></geometry>
+        <collision name="colision"><geometry><cylinder><radius>0.013</radius><length>0.1085</length></cylinder></geometry></collision>
+        <visual name="visual"><geometry><cylinder><radius>0.013</radius><length>0.1085</length></cylinder></geometry>
           <material><ambient>0.12 0.12 0.12 1</ambient><diffuse>0.12 0.12 0.12 1</diffuse></material>
         </visual>
       </link>

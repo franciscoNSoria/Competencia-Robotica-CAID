@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Genera el mundo de práctica del brazo: un piso, una torre de 108,5 mm de alto y un cubo de 20 mm encima.
 
-    python3 gen_practica_brazo.py                      # torre cilíndrica de 35 mm; escribe ../worlds/practica_brazo.world
+    python3 gen_practica_brazo.py                      # torre cilíndrica de 26 mm (la real); escribe ../worlds/practica_brazo.world
     python3 gen_practica_brazo.py --distancia 190 --lateral 20 --giro-cubo 30
     python3 gen_practica_brazo.py --diametro 80        # como las torres de los mundos "_simple" (pedestal_lado_mm: 80)
     python3 gen_practica_brazo.py --cuadrada           # columna cuadrada (la de gen_maze.py por defecto)
@@ -9,8 +9,8 @@
 El robot se pone en el origen mirando a +x (sim.launch.py: x:=0 y:=0 yaw:=0). La posición del cubo se da respecto del EJE DEL
 BRAZO (que está a 8,4 mm del centro del chasis, dimensions.yaml): `distancia` hacia adelante y `lateral` hacia la izquierda, en mm.
 El cubo es el del generador de laberintos (gen_maze.py): 20 mm, 9,9 g, fricción 1. La torre sube hasta la cara superior del 2.º piso
-(108,5 mm), que es donde apoyan los cubos en la competencia. En las fotos del robot real (02/12) es un CILINDRO negro de unos 30 a 35 mm
-de diámetro (estimado de las imágenes: medilo con calibre); los mundos viejos usan 80 mm. Con la torre más ancha los dedos tienen menos lugar.
+(108,5 mm), que es donde apoyan los cubos en la competencia. La torre real es un CILINDRO negro "un chiquito más grande que el cubo"
+(5 a 7 mm más, dicho por Francisco el 02/12): unos 26 mm de diámetro; los mundos viejos usan 80 mm. Con la torre más ancha los dedos tienen menos lugar.
 Para probar muchas posiciones sin regenerar el mundo, tools/sim/prueba_agarre.py los mueve con el servicio set_pose.
 """
 import argparse
@@ -22,7 +22,7 @@ import yaml
 RAIZ = Path(__file__).resolve().parents[4]
 CUBO_M, CUBO_MASA_KG = 0.020, 0.0099
 ALTURA_APOYO_M = 0.1085
-DIAMETRO_TORRE_M = 0.035
+DIAMETRO_TORRE_M = 0.026
 MUNDO = 'ros2_world'
 
 
@@ -106,7 +106,7 @@ def main():
     ap.add_argument('--distancia', type=float, default=180.0, help='mm hacia adelante desde el eje del brazo (por defecto 180)')
     ap.add_argument('--lateral', type=float, default=0.0, help='mm hacia la izquierda (por defecto 0)')
     ap.add_argument('--giro-cubo', type=float, default=0.0, help='giro del cubo sobre su eje vertical, en grados')
-    ap.add_argument('--diametro', type=float, default=DIAMETRO_TORRE_M * 1000, help='diámetro de la torre en mm (por defecto 35)')
+    ap.add_argument('--diametro', type=float, default=DIAMETRO_TORRE_M * 1000, help='diámetro de la torre en mm (por defecto 26)')
     ap.add_argument('--cuadrada', action='store_true', help='columna cuadrada en vez de cilindro')
     ap.add_argument('--salida', default=str(Path(__file__).resolve().parents[1] / 'worlds' / 'practica_brazo.world'))
     a = ap.parse_args()

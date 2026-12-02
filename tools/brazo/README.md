@@ -75,10 +75,37 @@ incertidumbre) y calculada la punta con la cinemática del modelo:
 - El agarre del cubo azul se hizo con el hombro **en su tope**: es el límite del alcance (203 mm a 10 mm de altura), sin margen. Los otros dos tenían 14° a 20° de margen.
 - La **lectura de la cámara** (lente → cara del cubo) cambia 0,01 a 0,02 m con el robot quieto, porque el brazo tapa parte del cubo. Sirve como
   referencia, no como medida fina. De las tres fotos: distancia del centro del cubo al eje del brazo ≈ **1000 × D + 92 mm** (±11): `distancia_cubo_al_eje_mm()`.
-- Frenar a 0,06-0,07 m de la cámara (como en los frenados autónomos) deja el cubo a ~152-162 mm del eje: dentro de lo que agarra la simulación,
-  con la pinza muy inclinada (45° o más). Lo más cómodo es **0,08 a 0,10 m** (172 a 192 mm).
-- La torre real es un **cilindro negro de ~30-35 mm** (estimado de las fotos; medir con calibre). La simulación con torre de 35 mm agarra de 150 a
-  200 mm (4 de 4); con una de 80 mm (la de los mundos `_simple`), de 170 a 200 mm y falla a 150.
+- La torre real es un **cilindro negro apenas más ancho que el cubo** (5 a 7 mm más, según Francisco): se simula de **26 mm**. Con una de
+  35 mm agarraba de 150 a 200 mm (4 de 4); con una de 80 mm (la de los mundos `_simple`), de 170 a 200 mm y falla a 150.
+
+### Barrido con la torre de 26 mm (02/12/2026)
+
+Cubo corrido −30, 0 y +30 mm de costado y girado 0° y 30° (6 combinaciones por distancia), 30 intentos:
+
+| Distancia al eje | Lectura de cámara equivalente | Agarra |
+|---|---|---|
+| 140 mm | 0,048 m | 4 de 6 (las 2 fallas, con el cubo girado 30°) |
+| 150 mm | 0,058 m | 6 de 6 |
+| 160 mm | 0,068 m | 5 de 6 |
+| 170 mm | 0,078 m | 5 de 6 |
+| 190 mm | 0,098 m | 6 de 6 |
+
+Las 4 fallas son sueltas (dos con el cubo girado 30° a 140 mm; las otras, un cubo que se cayó de la torre y uno que no se levantó), no un
+patrón por distancia. Más cerca el brazo trabaja **menos estirado**: a 0,06 m el hombro pide ~38° (tope 80°) y a 0,10 m ~59°; el
+brazo está más lejos de sus topes y con menos brazo de palanca, bueno para servos flojos.
+
+## Frenar frente al cubo: lo que se ve en el código autónomo (solo lectura de `feature/puente-s3`)
+
+- En `tick_final` (`pasillos_node.py`) corta si el sonar frontal marca menos de `frente_cubo + frenado_cubo` (0,16 m), **o** si la cámara
+  lee menos de 0,12 m (fijo en el código), **o** a los 10 s. El sonar frontal está a 31,5 mm del piso 1 y la torre es un cilindro de
+  ~26 mm: casi seguro no la ve, así que corta por la cámara a 0,12 m.
+- Pide 0,07 m/s, pero el mezclador de `puente.yaml` pone al menos `pwm_min` 80 % (y un empujón de 95 % durante 0,25 s al arrancar): con
+  85 % la calibración midió ~0,25 m/s. Entre que la cámara ve el cubo y las ruedas frenan (15 fps + YOLO + ROS, 100 a 200 ms) más lo que
+  se desliza, **se pasa 5 a 6 cm del umbral**: 0,12 − 0,055 ≈ 0,065 m, que es lo que se midió en los tres frenados autónomos.
+- Con ese PWM mínimo el robot no puede ir lento, así que frenar a ±1 cm no es realista. En cambio **0,05 a 0,08 m es donde el robot ya
+  frena y donde la simulación agarra** (150 a 170 mm: 16 de 18). No hace falta moverlo a 0,08 a 0,10 m.
+- Lo que sí conviene: que el servidor de `/cargar` (el que va a manejar el brazo; hoy `carga_manual.py`) mida la distancia al llegar y, si
+  quedó fuera de ~0,05 a 0,10 m, haga un tironcito corto adelante o atrás y vuelva a medir antes de extender el brazo.
 
 ## Lo que sigue
 
