@@ -106,6 +106,16 @@ class Pasillos(Node):
             'llegada_por_camino': True,
             'inercia_llegada': 0.30,    # s: avanzando, sigue de largo esto por la velocidad
             #                             (medido en 79 paradas: 0,30 s; a 0,2 m/s, 6,5 cm)
+            # Canasto (3 franjas azul-verde-rojo, afuera de la salida): al llegar al inicio lo
+            # busca con la cámara, va hasta quedar frente a su centro (mismo frenado que con los
+            # cubos), entrega, retrocede lo mismo que avanzó y sale desde el inicio otra vez.
+            # Sin canasto a la vista: entrega donde está, como antes. False = como antes
+            'entregar_en_canasto': True,
+            'objetivo_canasto': 0.10,   # m (en lo que marcaría el sonar) donde quedar frenado
+            'canasto_max': 2.5,         # m (cámara): más lejos no se usa
+            'canasto_tope_camara': 0.18,  # m (cámara): sin lecturas del sonar, corta acá
+            'espera_canasto': 1.0,      # s quieto en el inicio mirando si aparece el canasto
+            'vel_canasto': 0.12,        # m/s yendo al canasto
             'espera_entrega': 10.0,     # s quieto dejando el cubo (o hasta /carga/listo)
             # Interruptores (cada cosa nueva se prueba de a una)
             'volver': 'pila',           # 'pila' | 'odometria' | 'no'
@@ -238,6 +248,11 @@ class Pasillos(Node):
         self.tramo_final = None           # volviendo: (odómetro al pasar la 1.ª junta, m hasta
         #                                   el inicio); None = todavía faltan intersecciones
         self.perdido = False              # volviendo: la pila no supo qué hacer (mano izquierda)
+        self.canasto = None               # (hora, distancia m, error horizontal) del canasto
+        self.rumbo_canasto = None         # rumbo (marco odom) hacia el centro del canasto
+        self.odo_canasto = None           # odómetro al salir del inicio hacia el canasto
+        self.volver_canasto = None        # m a retroceder después de entregar en el canasto
+        self.rumbo_salida = None          # rumbo que sostiene al retroceder
         self.base = None                  # rumbo de partida: los pasillos van a base + k*90°
         self.entrada = None               # (x, y) del hueco de entrada
         self.inicio = None                # (x, y) de donde arrancó (se re-toma en cada entrega)
@@ -339,7 +354,8 @@ class Pasillos(Node):
 
     def on_sonar(self, lado, valor):
         self.son[lado].agregar(valor)
-        if lado == 'frente' and self.estado in ('ACERCAR', 'FINAL'):
+        if lado == 'frente' and (self.estado in ('ACERCAR', 'FINAL') or (
+                self.estado == 'IR_CANASTO' and self.alineado_canasto())):
             self.est_cubo.agregar(time.time(), self.odometro, valor)
         if self.estado == 'AVANZAR' and lado != 'frente' and self.frenar_en is None \
                 and self.recorrido() >= self.cfg['salir_interseccion']:
@@ -378,6 +394,13 @@ class Pasillos(Node):
             return
         col = self.busca()
         ahora = time.time()
+        k = d.get('canasto')
+        if k and k.get('distancia') is not None and k['distancia'] <= self.cfg['canasto_max']:
+            self.canasto = (ahora, k['distancia'], k['error'])
+            if self.pose is not None:
+                # rumbo hacia su centro: el que tiene ahora menos el ángulo en la imagen
+                ang = math.atan(k['error'] * self.cfg['ancho_imagen'] / self.cfg['fx'])
+                self.rumbo_canasto = self.pose[2] - ang
         for f in (d.get('flechas', []) if self.modo == 'BUSCAR' else []):
             caja = f.get('caja')
             if f.get('color') != col or not caja or caja[3] < 2 or \
@@ -440,6 +463,8 @@ class Pasillos(Node):
         if estado == 'ACERCAR':
             self.rumbo_pasillo = rumbo_objetivo(self.base, self.pose[2], 'frente')
             self.est_cubo.borrar()        # lo de otro cubo u otro pasillo no sirve
+        if estado == 'IR_CANASTO':
+            self.est_cubo.borrar()
         if estado in ('DESPLAZAR', 'RETROCEDER', 'RETRO_GIRO', 'RETRO_ABERTURA'):
             self.desde = self.pose[:2]
         if estado == 'AVANZAR':
@@ -534,11 +559,13 @@ class Pasillos(Node):
         if self.modo == 'VOLVER' and self.inicio and self.pose \
                 and e in ('AVANZAR', 'INTERSECCION') and self.llegue():
             self.mover(0.0, 0.0)
-            self.entrega_ok = False
-            self.get_logger().warn(f'Llegué al inicio: dejo el cubo {self.llevando}. Para seguir: '
-                                   'ros2 topic pub --once /carga/listo std_msgs/msg/Empty '
-                                   f"(o solo en {self.cfg['espera_entrega']:.0f} s)")
-            self.cambiar('ENTREGAR')
+            self.volver_canasto = None
+            if self.cfg['entregar_en_canasto']:
+                self.get_logger().info(f'Llegué al inicio con el cubo {self.llevando}: '
+                                       'busco el canasto')
+                self.cambiar('BUSCAR_CANASTO')
+            else:
+                self.entregar_aca()
             return
         if e != 'ESPERA' and self.habilitado is False:
             return                      # robot frenado (/robot/parar): pausa, no decide ni aprende
@@ -589,11 +616,101 @@ class Pasillos(Node):
             self.tick_retro_abertura()
         elif e == 'FINAL':
             self.tick_final()
+        elif e == 'BUSCAR_CANASTO':
+            self.tick_buscar_canasto()
+        elif e == 'IR_CANASTO':
+            self.tick_ir_canasto()
+        elif e == 'SALIR_CANASTO':
+            self.tick_salir_canasto()
         elif e == 'CARGAR':
             self.mover(0.0, 0.0)
             self.tick_cargar()
         else:
             self.mover(0.0, 0.0)
+
+    def entregar_aca(self):
+        self.mover(0.0, 0.0)
+        self.entrega_ok = False
+        self.get_logger().warn(f'Llegué al inicio: dejo el cubo {self.llevando}. Para seguir: '
+                               'ros2 topic pub --once /carga/listo std_msgs/msg/Empty '
+                               f"(o solo en {self.cfg['espera_entrega']:.0f} s)")
+        self.cambiar('ENTREGAR')
+
+    def canasto_visto(self, vigencia=0.5):
+        return self.canasto is not None and time.time() - self.canasto[0] <= vigencia
+
+    def alineado_canasto(self, tolerancia_grados=10.0):
+        """Mirando al canasto (para que el sonar de adelante lo mida a él y no a otra cosa)."""
+        return self.rumbo_canasto is not None and self.pose is not None and \
+            abs(ang_dif(self.rumbo_canasto, self.pose[2])) < math.radians(tolerancia_grados)
+
+    def tick_buscar_canasto(self):
+        """Quieto en el inicio hasta espera_canasto s: si ve el canasto va; si no, como antes."""
+        self.mover(0.0, 0.0)
+        if self.canasto_visto():
+            self.get_logger().info(f'Veo el canasto a {self.canasto[1]:.2f} m: voy a dejar el '
+                                   f'cubo {self.llevando}')
+            self.odo_canasto = self.odometro
+            self.cambiar('IR_CANASTO')
+        elif time.time() - self.t_estado >= self.cfg['espera_canasto']:
+            self.get_logger().info('No veo el canasto: entrego acá')
+            self.entregar_aca()
+
+    def tick_ir_canasto(self):
+        """
+        Hacia el centro del canasto, frenando como con los cubos; después ENTREGAR.
+
+        El rumbo al centro sale de la cámara (se sigue corrigiendo mientras lo ve; de muy cerca
+        se sale de la imagen y sigue con el último). Si está muy girado, primero gira quieto.
+        Corta por la predicción (sonar + encoders), o el sonar casi encima, o la cámara.
+        """
+        c = self.cfg
+        ahora = time.time()
+        frente = self.dist('frente')
+        falta = self.est_cubo.falta(ahora, self.odometro)
+        visto = self.canasto_visto()
+        if falta is not None:
+            cortar = cortar_ante_cubo(falta, self.v_medida, c['objetivo_canasto'],
+                                      c['inercia_cubo'])
+        else:
+            cortar = visto and self.canasto[1] < c['canasto_tope_camara']
+        cortar = cortar or frente < c['frente_cubo']
+        if cortar or ahora - self.t_estado > 15.0:
+            self.mover(0.0, 0.0)
+            self.volver_canasto = max(0.0, self.odometro - self.odo_canasto)
+            self.rumbo_salida = self.pose[2]
+            como = f'faltaban {falta * 100:.0f} cm' if falta is not None else 'por la cámara'
+            self.get_logger().info(f'Frente al canasto ({como}, sonar {frente * 100:.0f} cm, '
+                                   f'avancé {self.volver_canasto * 100:.0f} cm)')
+            self.entregar_aca()
+            return
+        if self.rumbo_canasto is None:
+            self.mover(0.0, 0.0)
+            return
+        err = ang_dif(self.rumbo_canasto, self.pose[2])
+        w = limitar(self.w_rumbo(self.rumbo_canasto), 0.8)
+        if abs(err) > math.radians(25):
+            self.mover(0.0, math.copysign(max(abs(w), 0.3), w))     # gira quieto hacia él
+            return
+        if self.dist('izquierda') < c['lado_min_s']:      # nunca contra una pared
+            w = min(w, -0.4)
+        elif self.dist('derecha') < c['lado_min_s']:
+            w = max(w, 0.4)
+        self.mover(c['vel_canasto'], w)
+
+    def tick_salir_canasto(self):
+        """Marcha atrás derecho lo que avanzó hasta el canasto: vuelve al inicio y sigue."""
+        c = self.cfg
+        hecho = self.odo_canasto + self.volver_canasto - self.odometro    # m retrocedidos
+        if hecho >= self.volver_canasto - c['inercia_llegada'] * abs(self.v_medida) \
+                or time.time() - self.t_estado > 10.0:
+            self.mover(0.0, 0.0)
+            self.get_logger().info(f'Retrocedí {hecho * 100:.0f} cm: estoy en el inicio')
+            self.volver_canasto = None
+            self.salir_del_inicio()
+            return
+        # w gira el cuerpo igual yendo para atrás: sostiene el rumbo con que llegó
+        self.mover(-c['vel_lenta'], limitar(self.w_rumbo(self.rumbo_salida), 0.5))
 
     def llegue(self):
         """
@@ -942,6 +1059,8 @@ class Pasillos(Node):
             hacia, idx, conocida = paso_de_vuelta_pos(
                 self.juntas, self.j_idx, pos, k_act, paso, self.cfg['radio_junta'])
             if hacia is not None:
+                if conocida:
+                    self.perdido = False      # reconoció el camino: vuelve la llegada exacta
                 if idx < 0 <= self.j_idx and self.tramo_final is None:
                     # pasó la primera intersección del camino: de acá al inicio hay lo mismo
                     # que había a la ida (encoders, tramo recto)
@@ -1011,6 +1130,14 @@ class Pasillos(Node):
             self.get_logger().info('Entregué los tres cubos: MISIÓN COMPLETA')
             self.cambiar('TERMINADO')
             return
+        if self.volver_canasto is not None:
+            self.odo_canasto = self.odometro - self.volver_canasto   # para medir lo retrocedido
+            self.cambiar('SALIR_CANASTO')
+            return
+        self.salir_del_inicio()
+
+    def salir_del_inicio(self):
+        c = self.cfg
         # El inicio se vuelve a tomar donde está: corrige la deriva de la odometría
         self.inicio = self.pose[:2]
         self.entrada = (self.inicio[0] - c['entrada_atras'] * math.cos(self.base),

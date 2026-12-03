@@ -39,6 +39,7 @@ import time
 from ament_index_python.packages import get_package_share_directory
 from caid_vision import detector
 from caid_vision import yolo
+from caid_vision.canasto import detectar_canasto
 from caid_vision.config_util import cargar_yaml, rangos_desde_yaml
 from caid_vision.detector import detectar
 from caid_vision.validador import medir_cubo, medir_flecha, ValidadorFlechas
@@ -102,6 +103,9 @@ class Vision(Node):
         self.declare_parameter('area_min_canasto', detector.AREA_MIN_CANASTO)
         # YOLO (cubos y flechas). 'clasico' = solo OpenCV, como siempre
         self.declare_parameter('detector', 'clasico')        # 'clasico' o 'yolo'
+        # El canasto de la competencia (3 franjas azul-verde-rojo): sale en /vision/detecciones
+        # como 'canasto' (dict o null). Lo usa el navegador para entregar
+        self.declare_parameter('canasto', True)
         self.declare_parameter('modelo_yolo', '')            # best.xml; vacío = lo busca solo
         self.declare_parameter('yolo_dispositivo', 'NPU')    # NPU, CPU, GPU o AUTO
         self.declare_parameter('yolo_conf', 0.5)             # confianza mínima (0-1)
@@ -232,6 +236,8 @@ class Vision(Node):
         for c in det['cubos']:
             d = medir_cubo(c, fx)
             c['distancia'] = round(d, 3) if d is not None else None
+        det['canasto'] = detectar_canasto(img, fx) \
+            if self.get_parameter('canasto').value else None
         self.pub_det.publish(String(data=json.dumps(det)))
         for c in det['cubos']:
             x, y, w, h = c['caja']
@@ -304,6 +310,12 @@ class Vision(Node):
                 dist = f" {c['distancia']:.2f} m" if c.get('distancia') is not None else ''
                 cv2.putText(img, f"{clave[:-1]} {c['color']}{dist}", (x, y - 5),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.5, blanco, 1)
+        k = det.get('canasto')
+        if k:
+            x, y, w, h = k['caja']
+            cv2.rectangle(img, (x, y), (x + w, y + h), (0, 255, 255), 3)
+            cv2.line(img, (int(k['centro']), y), (int(k['centro']), y + h), (0, 255, 255), 2)
+            cartel(img, f"CANASTO {k['distancia']:.2f} m", (x, max(y - 8, 20)), 0.6, (0, 255, 255))
         for u, v in det['zonas'][::5]:
             cv2.circle(img, (int(u), int(v)), 1, (0, 255, 255), -1)
         if self.yolo is not None and self.ms_yolo is not None:
