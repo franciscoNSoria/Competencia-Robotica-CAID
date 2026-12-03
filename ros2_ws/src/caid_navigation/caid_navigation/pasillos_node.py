@@ -46,9 +46,9 @@ import time
 
 from caid_interfaces.action import Cargar
 from caid_navigation.pasillos import abiertos, ang_dif, ControlPared, decidir, DetectorAbertura, \
-    direccion_flecha, elegir_hacia_casa, LADOS, lateral_cubo, Mediana, MemoriaCruces, \
-    MemoriaPared, paso_de_vuelta_pos, plan_alineacion, rumbo_objetivo, RutaPila, va_a_la_entrada, \
-    VotosFlecha
+    direccion_flecha, elegir_hacia_casa, LADOS, lateral_cubo, me_pase_de_la_abertura, Mediana, \
+    MemoriaCruces, MemoriaPared, paso_de_vuelta_pos, plan_alineacion, rumbo_objetivo, RutaPila, \
+    va_a_la_entrada, VotosFlecha
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from rcl_interfaces.msg import SetParametersResult
@@ -182,7 +182,9 @@ class Pasillos(Node):
             'vel_cubo': 0.12,           # m/s acercándose
             'vuelta_cerca_junta': 0.55,  # m: volviendo, cerca de la próxima anotada
             'abertura_clara': 0.75,     # m: ahí, más libre que esto vale sin pared antes
-            'avance_extra_cerca': 0.0,  # m: ahí frena en el acto (la boca mide ~35 cm) y despacio
+            'avance_extra_cerca': 0.14,  # m: ahí, despacio; con 0 cortaba las esquinas (15-20 cm)
+            'retro_abertura_max': 0.40,  # m: volviendo, cuánto retrocede como mucho si se pasó
+            'retro_cerrado': 0.35,      # m: solo si ese costado está claramente cerrado
             'radio_junta': 0.5,         # m: volviendo, una parada a menos de esto de una
             #                             intersección anotada se reconoce como esa
             'cubo_en_fondo': 12.0,      # s: en un fondo sin salida, cubo visto hace menos
@@ -253,6 +255,8 @@ class Pasillos(Node):
         self.en_maniobra = False          # alineándose con el cubo (MEDIR_CUBO .. FINAL)
         self.cubo_ignorado = False        # descartado en esta intersección (pared adelante)
         self.parada_por = 'frente'        # por qué frenó en la intersección: 'frente' o 'lado'
+        self.lado_abertura = None         # de qué lado estaba la abertura que lo hizo frenar
+        self.retro_hecho = False          # ya retrocedió en esta parada (vuelve a ver la abertura)
         self.conservar_votos = False      # no borrar las flechas al salir de esta intersección
         # Ganancias en vivo: ros2 param set /navegador_pasillos kp_pared 4.0
         self.add_on_set_parameters_callback(self.on_parametros)
@@ -315,6 +319,7 @@ class Pasillos(Node):
                                         self.cfg['abertura_clara']):
                 extra = self.cfg['avance_extra_cerca'] if cerca else self.cfg['avance_extra']
                 self.frenar_en = self.recorrido() + extra
+                self.lado_abertura = lado
                 self.get_logger().info(f'Se abrió la {lado}: freno en {extra * 100:.0f} cm')
 
     def cerca_de_junta(self):
@@ -405,9 +410,11 @@ class Pasillos(Node):
             self.t_pd = None
         if estado == 'ACERCAR':
             self.rumbo_pasillo = rumbo_objetivo(self.base, self.pose[2], 'frente')
-        if estado in ('DESPLAZAR', 'RETROCEDER', 'RETRO_GIRO'):
+        if estado in ('DESPLAZAR', 'RETROCEDER', 'RETRO_GIRO', 'RETRO_ABERTURA'):
             self.desde = self.pose[:2]
         if estado == 'AVANZAR':
+            self.lado_abertura = None
+            self.retro_hecho = False
             self.cubo_ignorado = False
             self.desde = self.pose[:2]
             self.frenar_en = None
@@ -549,6 +556,8 @@ class Pasillos(Node):
             self.tick_asentar()
         elif e == 'RETRO_GIRO':
             self.tick_retro_giro()
+        elif e == 'RETRO_ABERTURA':
+            self.tick_retro_abertura()
         elif e == 'FINAL':
             self.tick_final()
         elif e == 'CARGAR':
@@ -788,6 +797,14 @@ class Pasillos(Node):
         dist = {lado: self.dist(lado) for lado in LADOS}
         paso = abiertos(dist, c['umbral_pared'])
         if self.modo == 'VOLVER':
+            if me_pase_de_la_abertura(self.parada_por, self.lado_abertura, dist,
+                                      c['retro_cerrado'], self.retro_hecho):
+                self.retro_hecho = True
+                self.get_logger().info(
+                    f'Me pasé de la abertura de la {self.lado_abertura} (ahora '
+                    f'{dist[self.lado_abertura]:.2f} m): retrocedo hasta verla')
+                self.cambiar('RETRO_ABERTURA')
+                return
             self.decidir_volver(dist, paso)
             return
         if not any(paso.values()) and self.cubo_visto \
@@ -867,7 +884,9 @@ class Pasillos(Node):
             if hacia is not None:
                 self.j_idx = idx
                 self.plan_i = len(self.juntas) - 1 - idx
-                donde = 'reconozco la intersección' if conocida else 'parada ajena al camino'
+                donde = ('intersección por el orden del camino' if conocida == 'orden'
+                         else 'reconozco la intersección' if conocida
+                         else 'parada ajena al camino')
                 self.get_logger().info(
                     f'Volviendo ({donde}, {self.plan_i}/{len(self.juntas)}): '
                     f"frente {dist['frente']:.2f} izq {dist['izquierda']:.2f} der "
@@ -1001,6 +1020,22 @@ class Pasillos(Node):
         self.correcciones = 0
         self.retrocesos = 0
         self.cambiar(siguiente)
+
+    def tick_retro_abertura(self):
+        """Volviendo: atrás despacio hasta ver otra vez la abertura que pasó (con tope)."""
+        c = self.cfg
+        lado = self.lado_abertura
+        abierta = self.dist(lado) >= c['umbral_pared']
+        if abierta or self.recorrido() >= c['retro_abertura_max'] \
+                or time.time() - self.t_estado > 6.0:
+            self.mover(0.0, 0.0)
+            self.get_logger().info(
+                f'Retrocedí {self.recorrido() * 100:.0f} cm: la {lado} '
+                + ('se ve abierta otra vez' if abierta else 'sigue cerrada'))
+            self.parada_por = 'lado'
+            self.cambiar('INTERSECCION')
+            return
+        self.mover(-c['vel_lenta'], 0.0)
 
     def tick_retro_giro(self):
         """Retrocede retroceso_giro m (derecho) y vuelve a GIRAR."""

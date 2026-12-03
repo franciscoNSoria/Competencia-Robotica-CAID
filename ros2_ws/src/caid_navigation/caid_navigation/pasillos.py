@@ -450,7 +450,8 @@ def paso_de_vuelta_pos(juntas, idx, pos, k_actual, paso, radio):
     menos de 'radio' m. Si hay una, sale por donde había llegado (su k + 2, o sea mirando
     hacia el inicio). k_actual: rumbo actual en múltiplos de 90° (+ es izquierda).
     Devuelve (hacia, nuevo_idx, reconocida). Si no reconoce ninguna: sigue derecho si se puede,
-    la única salida si hay una sola, y (None, idx, False) si hay que elegir con otro método.
+    la única salida si hay una sola; en una T, la salida que pide la próxima del camino si está
+    libre (reconocida = 'orden'); y si no, (None, idx, False): que elija otro método.
     """
     libres = [lado for lado in ('izquierda', 'frente', 'derecha') if paso.get(lado)]
     mejor, mejor_d = None, radio
@@ -473,4 +474,22 @@ def paso_de_vuelta_pos(juntas, idx, pos, k_actual, paso, radio):
         return 'frente', idx, False
     if len(libres) == 1:
         return libres[0], idx, False
+    # Una T (sin frente, dos salidas) que no se reconoció por posición: si la salida que pide
+    # la próxima intersección del camino está libre, se confía en el ORDEN del camino.
+    if 0 <= idx < len(juntas) and juntas[idx][1] is not None:
+        hacia = ('frente', 'izquierda', 'atras', 'derecha')[(juntas[idx][1] + 2 - k_actual) % 4]
+        if hacia != 'atras' and paso.get(hacia):
+            return hacia, idx - 1, 'orden'
     return None, idx, False
+
+
+def me_pase_de_la_abertura(parada_por, lado, dist, umbral, ya_retrocedi):
+    """
+    Volviendo: decide si el robot se pasó de la abertura que lo hizo frenar.
+
+    Frenó por una abertura a un costado (parada_por 'lado', del lado 'lado'), pero cuando va a
+    decidir ese costado ya es pared otra vez: la abertura era angosta y la pasó al frenar. Hay
+    que retroceder hasta verla (una sola vez por parada: ya_retrocedi).
+    """
+    return (parada_por == 'lado' and lado in ('izquierda', 'derecha') and not ya_retrocedi
+            and dist.get(lado, math.inf) < umbral)
