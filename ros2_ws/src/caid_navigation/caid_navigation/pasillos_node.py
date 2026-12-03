@@ -45,8 +45,9 @@ import math
 import time
 
 from caid_interfaces.action import Cargar
-from caid_navigation.pasillos import abiertos, ang_dif, ControlPared, decidir, DetectorAbertura, \
-    direccion_flecha, elegir_hacia_casa, LADOS, lateral_cubo, me_pase_de_la_abertura, Mediana, \
+from caid_navigation.pasillos import abiertos, ang_dif, ControlPared, cortar_ante_cubo, decidir, \
+    DetectorAbertura, direccion_flecha, elegir_hacia_casa, EstimaCubo, LADOS, lateral_cubo, \
+    me_pase_de_la_abertura, Mediana, \
     MemoriaCruces, MemoriaPared, paso_de_vuelta_pos, plan_alineacion, rumbo_objetivo, RutaPila, \
     va_a_la_entrada, VotosFlecha
 from geometry_msgs.msg import Twist
@@ -88,7 +89,23 @@ class Pasillos(Node):
             'emergencia_lado': 0.10,    # m: un costado más cerca, despacio y giro máximo afuera
             'frente_cubo': 0.07,        # m (sonar frontal) para quedar frente al cubo (medido: 6)
             'frenado_cubo': 0.09,       # m antes de frente_cubo en los que corta (sigue de largo)
+            'cubo_muy_cerca': 0.12,     # m (cámara): último tramo: corta si ve el cubo a menos
+            # Frenado ante el cubo por PREDICCIÓN (False = el corte de antes, por la lectura del
+            # sonar): dónde está el cubo sale de varias lecturas del sonar + los encoders, y
+            # corta cuando lo que falta menos lo que sigue de largo (inercia_cubo * velocidad)
+            # llega a objetivo_cubo. Medido 3/12: el sonar quieto marca ~7,5 cm con el cubo
+            # tocando; 9 cm quedó sin tocar
+            'frenado_predictivo': True,
+            'objetivo_cubo': 0.11,      # m (en lo que marcaría el sonar) donde tiene que quedar
+            'inercia_cubo': 0.25,       # s: sigue de largo esto por la velocidad al cortar
+            'cubo_tope_camara': 0.09,   # m (cámara): con la predicción, corte de seguridad
             'radio_llegada': 0.45,      # m del inicio (odometría): volviendo, llegó
+            # Volviendo por la pila: llega cuando pasó la PRIMERA intersección del camino y
+            # recorrió (encoders) lo mismo que había de ella al inicio. False = por radio_llegada
+            # (se paraba a ~43 cm y a veces en un pasillo vecino)
+            'llegada_por_camino': True,
+            'inercia_llegada': 0.30,    # s: avanzando, sigue de largo esto por la velocidad
+            #                             (medido en 79 paradas: 0,30 s; a 0,2 m/s, 6,5 cm)
             'espera_entrega': 10.0,     # s quieto dejando el cubo (o hasta /carga/listo)
             # Interruptores (cada cosa nueva se prueba de a una)
             'volver': 'pila',           # 'pila' | 'odometria' | 'no'
@@ -215,6 +232,12 @@ class Pasillos(Node):
 
         self.pose = None                  # (x, y, rumbo)
         self.w_medida = 0.0               # velocidad de giro medida (rad/s, de la odometría)
+        self.v_medida = 0.0               # velocidad de avance medida (m/s, de los encoders)
+        self.odometro = 0.0               # m avanzados (atrás resta), para medir tramos
+        self.est_cubo = EstimaCubo()      # dónde está el cubo en el odómetro (frenado)
+        self.tramo_final = None           # volviendo: (odómetro al pasar la 1.ª junta, m hasta
+        #                                   el inicio); None = todavía faltan intersecciones
+        self.perdido = False              # volviendo: la pila no supo qué hacer (mano izquierda)
         self.base = None                  # rumbo de partida: los pasillos van a base + k*90°
         self.entrada = None               # (x, y) del hueco de entrada
         self.inicio = None                # (x, y) de donde arrancó (se re-toma en cada entrega)
@@ -304,14 +327,20 @@ class Pasillos(Node):
     def on_odom(self, msg):
         q = msg.pose.pose.orientation
         th = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
-        self.pose = (msg.pose.pose.position.x, msg.pose.pose.position.y, th)
+        x, y = msg.pose.pose.position.x, msg.pose.pose.position.y
+        if self.pose is not None:     # avance en la dirección en que mira (girando en el lugar ~0)
+            self.odometro += (x - self.pose[0]) * math.cos(th) + (y - self.pose[1]) * math.sin(th)
+        self.pose = (x, y, th)
         self.w_medida = msg.twist.twist.angular.z
+        self.v_medida = msg.twist.twist.linear.x
         if not self.trayecto or math.dist(self.trayecto[-1], self.pose[:2]) > 0.04:
             self.trayecto.append(self.pose[:2])
             del self.trayecto[:-5000]
 
     def on_sonar(self, lado, valor):
         self.son[lado].agregar(valor)
+        if lado == 'frente' and self.estado in ('ACERCAR', 'FINAL'):
+            self.est_cubo.agregar(time.time(), self.odometro, valor)
         if self.estado == 'AVANZAR' and lado != 'frente' and self.frenar_en is None \
                 and self.recorrido() >= self.cfg['salir_interseccion']:
             cerca = self.cerca_de_junta()
@@ -410,6 +439,7 @@ class Pasillos(Node):
             self.t_pd = None
         if estado == 'ACERCAR':
             self.rumbo_pasillo = rumbo_objetivo(self.base, self.pose[2], 'frente')
+            self.est_cubo.borrar()        # lo de otro cubo u otro pasillo no sirve
         if estado in ('DESPLAZAR', 'RETROCEDER', 'RETRO_GIRO', 'RETRO_ABERTURA'):
             self.desde = self.pose[:2]
         if estado == 'AVANZAR':
@@ -502,8 +532,7 @@ class Pasillos(Node):
     def tick(self):
         e = self.estado
         if self.modo == 'VOLVER' and self.inicio and self.pose \
-                and e in ('AVANZAR', 'INTERSECCION') \
-                and math.dist(self.pose[:2], self.inicio) < self.cfg['radio_llegada']:
+                and e in ('AVANZAR', 'INTERSECCION') and self.llegue():
             self.mover(0.0, 0.0)
             self.entrega_ok = False
             self.get_logger().warn(f'Llegué al inicio: dejo el cubo {self.llevando}. Para seguir: '
@@ -565,6 +594,24 @@ class Pasillos(Node):
             self.tick_cargar()
         else:
             self.mover(0.0, 0.0)
+
+    def llegue(self):
+        """
+        Volviendo: decide si llegó al inicio.
+
+        Por la pila (llegada_por_camino): cuando ya pasó la primera intersección del camino y
+        recorrió lo que había de ella al inicio (menos lo que sigue de largo al frenar). Las
+        coordenadas solo se usan en ese último tramo recto (corto: la deriva no pesa), así que
+        no "llega" pasando cerca por un pasillo vecino. Si la pila se perdió, por radio_llegada.
+        """
+        c = self.cfg
+        if c['llegada_por_camino'] and c['volver'] == 'pila' and not self.desfase \
+                and not self.perdido:
+            if self.tramo_final is None:
+                return False                  # faltan intersecciones del camino
+            ref, largo = self.tramo_final
+            return self.odometro - ref >= largo - c['inercia_llegada'] * max(self.v_medida, 0.0)
+        return math.dist(self.pose[:2], self.inicio) < c['radio_llegada']
 
     def tick_avanzar(self):
         c = self.cfg
@@ -759,13 +806,26 @@ class Pasillos(Node):
         c = self.cfg
         visto = self.cubo is not None and time.time() - self.cubo[0] <= 0.5
         frente = self.dist('frente')
-        muy_cerca = visto and self.cubo[1] < 0.12           # por si el sonar no lo ve
-        if frente < c['frente_cubo'] + c['frenado_cubo'] or muy_cerca or \
-                time.time() - self.t_estado > 10.0:
+        falta = self.est_cubo.falta(time.time(), self.odometro) \
+            if c['frenado_predictivo'] else None
+        if falta is not None:
+            # dónde está el cubo lo saben el sonar (de más lejos) y los encoders: corta según lo
+            # que falta menos lo que va a seguir de largo. Cámara y sonar: solo de seguridad
+            cortar = cortar_ante_cubo(falta, self.v_medida, c['objetivo_cubo'],
+                                      c['inercia_cubo']) \
+                or frente < c['frente_cubo'] \
+                or (visto and self.cubo[1] < c['cubo_tope_camara'])
+            como = f'predicción: faltaban {falta * 100:.0f} cm a {self.v_medida:.2f} m/s, '
+        else:   # sin lecturas del sonar de más lejos: como antes
+            muy_cerca = visto and self.cubo[1] < c['cubo_muy_cerca']  # por si el sonar no lo ve
+            cortar = frente < c['frente_cubo'] + c['frenado_cubo'] or muy_cerca
+            como = ''
+        if cortar or time.time() - self.t_estado > 10.0:
             self.mover(0.0, 0.0)
-            centro = f', corrido {self.cubo[2] * 100:+.0f} % del ancho' if visto else ''
-            self.get_logger().info(f'Cubo {self.busca()} enfrente (sonar {frente * 100:.0f} cm'
-                                   f'{centro}): lo cargo')
+            centro = (f', cámara {self.cubo[1] * 100:.0f} cm, corrido {self.cubo[2] * 100:+.0f} % '
+                      'del ancho') if visto else ''
+            self.get_logger().info(f'Cubo {self.busca()} enfrente ({como}sonar '
+                                   f'{frente * 100:.0f} cm{centro}): lo cargo')
             self.en_maniobra = False
             self.cambiar('CARGAR')
             return
@@ -882,6 +942,13 @@ class Pasillos(Node):
             hacia, idx, conocida = paso_de_vuelta_pos(
                 self.juntas, self.j_idx, pos, k_act, paso, self.cfg['radio_junta'])
             if hacia is not None:
+                if idx < 0 <= self.j_idx and self.tramo_final is None:
+                    # pasó la primera intersección del camino: de acá al inicio hay lo mismo
+                    # que había a la ida (encoders, tramo recto)
+                    largo = math.dist(self.juntas[0][0], self.inicio)
+                    self.tramo_final = (self.odometro, largo)
+                    self.get_logger().info(f'Última intersección del camino: el inicio está a '
+                                           f'{largo * 100:.0f} cm')
                 self.j_idx = idx
                 self.plan_i = len(self.juntas) - 1 - idx
                 donde = ('intersección por el orden del camino' if conocida == 'orden'
@@ -908,6 +975,7 @@ class Pasillos(Node):
             # recorre el mismo contorno al revés: llega a la entrada sin importar dónde está)
             hacia = decidir(paso, None, 'izquierda', dist, self.cfg['lejos'], veces)
             metodo = 'mano izquierda'
+            self.perdido = True               # ya no sabe dónde está en el camino: radio_llegada
         else:
             hacia = elegir_hacia_casa(paso, rumbos, pos, self.inicio, veces)
             metodo = 'odometría'
@@ -1076,6 +1144,10 @@ class Pasillos(Node):
             self.juntas = self.ruta.juntas()
             self.j_idx = len(self.juntas) - 1
             self.desfase = self.cfg['volver'] != 'pila'
+            self.perdido = False
+            # sin intersecciones en el camino: el cubo estaba en el primer pasillo, derecho
+            self.tramo_final = None if self.juntas else (
+                self.odometro, math.dist(self.pose[:2], self.inicio))
             self.get_logger().info(f'Camino anotado al cubo {col}: {self.ruta.texto()}')
             como = self.cfg['volver']
             self.get_logger().info(

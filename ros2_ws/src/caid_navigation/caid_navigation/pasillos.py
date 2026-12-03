@@ -483,6 +483,45 @@ def paso_de_vuelta_pos(juntas, idx, pos, k_actual, paso, radio):
     return None, idx, False
 
 
+class EstimaCubo:
+    """
+    Dónde está el cubo, medido en el odómetro (m recorridos hacia adelante, de los encoders).
+
+    Cada lectura nueva del sonar frontal entre 'minimo' y 'maximo' da una estimación
+    odómetro + lectura; con varias se toma la mediana. Así una lectura atrasada o rara (el
+    sonar actualiza cada ~150 ms y de muy cerca devuelve basura) no cambia dónde corta, y
+    entre lecturas lo que falta baja con los encoders, que se leen 20 veces por segundo.
+    """
+
+    def __init__(self, minimo=0.15, maximo=0.45, vigencia=3.0):
+        self.minimo, self.maximo, self.vigencia = minimo, maximo, vigencia
+        self.muestras = []            # (hora, odómetro + lectura)
+
+    def borrar(self):
+        self.muestras = []
+
+    def agregar(self, t, odometro, lectura):
+        if self.minimo <= lectura <= self.maximo:
+            self.muestras.append((t, odometro + lectura))
+            del self.muestras[:-15]
+
+    def falta(self, t, odometro, minimo_muestras=2):
+        """Devuelve los m (unidades del sonar) que faltan hasta el cubo, o None si no sabe."""
+        vals = sorted(p for h, p in self.muestras if t - h <= self.vigencia)
+        if len(vals) < minimo_muestras:
+            return None
+        return vals[len(vals) // 2] - odometro
+
+
+def cortar_ante_cubo(falta, v, objetivo, inercia):
+    """
+    Decide si hay que cortar ya para quedar a 'objetivo' (unidades del sonar) del cubo.
+
+    Después de cortar sigue de largo ~inercia * v (medido: 0,15-0,33 s, mediana 0,25 s).
+    """
+    return falta - inercia * max(v, 0.0) <= objetivo
+
+
 def me_pase_de_la_abertura(parada_por, lado, dist, umbral, ya_retrocedi):
     """
     Volviendo: decide si el robot se pasó de la abertura que lo hizo frenar.

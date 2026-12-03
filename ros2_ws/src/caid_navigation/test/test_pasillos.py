@@ -1,10 +1,10 @@
 """Pruebas de la lógica del navegador por pasillos (pasillos.py)."""
 import math
 
-from caid_navigation.pasillos import abiertos, ControlPared, decidir, DetectorAbertura, \
-    direccion_flecha, elegir_hacia_casa, lateral_cubo, me_pase_de_la_abertura, Mediana, \
-    MemoriaCruces, MemoriaPared, paso_de_vuelta, paso_de_vuelta_pos, plan_alineacion, \
-    rumbo_objetivo, RutaPila, va_a_la_entrada, VotosFlecha
+from caid_navigation.pasillos import abiertos, ControlPared, cortar_ante_cubo, decidir, \
+    DetectorAbertura, direccion_flecha, elegir_hacia_casa, EstimaCubo, lateral_cubo, \
+    me_pase_de_la_abertura, Mediana, MemoriaCruces, MemoriaPared, paso_de_vuelta, \
+    paso_de_vuelta_pos, plan_alineacion, rumbo_objetivo, RutaPila, va_a_la_entrada, VotosFlecha
 import pytest
 
 
@@ -364,3 +364,28 @@ def test_paso_de_vuelta_pos_en_una_t_confia_en_el_orden_del_camino():
     assert paso_de_vuelta_pos(juntas, 0, (3.0, 3.0), 3, t, 0.5) == ('derecha', -1, 'orden')
     # si la salida que pide es pared (acá: al frente), no inventa: que decida otro método
     assert paso_de_vuelta_pos(juntas, 0, (3.0, 3.0), 2, t, 0.5) == (None, 0, False)
+
+
+def test_estima_cubo_mediana_y_encoders():
+    e = EstimaCubo(0.15, 0.45, 3.0)
+    assert e.falta(0.0, 0.0) is None                  # sin lecturas: no sabe
+    # el robot avanza; cada lectura del sonar + el odómetro dan el mismo lugar (1,30 m)...
+    for t, odo, son in ((0.0, 0.90, 0.40), (0.15, 0.93, 0.37), (0.30, 0.96, 0.34),
+                        (0.45, 1.00, 0.02),          # ...menos una de basura (fuera de rango)
+                        (0.60, 1.03, 0.20),          # ...y una atrasada (da 1,23)
+                        (0.75, 1.06, 0.24)):
+        e.agregar(t, odo, son)
+    assert e.falta(0.8, 1.10) == pytest.approx(0.20)  # mediana 1,30 - 1,10
+    assert e.falta(10.0, 1.10) is None                # viejas: no sirven
+    e.borrar()
+    assert e.falta(0.8, 1.10) is None
+
+
+def test_cortar_ante_cubo_descuenta_lo_que_sigue_de_largo():
+    # a 0,2 m/s sigue ~5 cm: para quedar a 10 cm corta cuando faltan 15
+    assert not cortar_ante_cubo(0.16, 0.20, 0.10, 0.25)
+    assert cortar_ante_cubo(0.15, 0.20, 0.10, 0.25)
+    # despacio corta más tarde
+    assert not cortar_ante_cubo(0.12, 0.04, 0.10, 0.25)
+    assert cortar_ante_cubo(0.11, 0.04, 0.10, 0.25)
+    assert cortar_ante_cubo(0.10, -0.1, 0.10, 0.25)   # marcha atrás no suma
