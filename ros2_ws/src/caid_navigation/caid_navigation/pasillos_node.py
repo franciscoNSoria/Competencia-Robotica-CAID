@@ -1112,7 +1112,8 @@ class Pasillos(Node):
         """Quieto dejando el cubo; después se pone mirando hacia adentro y sigue con el próximo."""
         c = self.cfg
         self.mover(0.0, 0.0)
-        if not self.entrega_ok and time.time() - self.t_estado < c['espera_entrega']:
+        espera = c['espera_entrega']          # <= 0: solo con /carga/listo
+        if not self.entrega_ok and (espera <= 0 or time.time() - self.t_estado < espera):
             return
         self.get_logger().info(f'Cubo {self.llevando} entregado')
         self.llevando = None

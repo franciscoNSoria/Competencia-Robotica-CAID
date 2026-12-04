@@ -54,6 +54,8 @@
 
   <node pkg="caid_puente" exec="brazo_sliders" name="brazo_sliders" output="screen"
         args="--modo puente" if="$(eval '\'$(var ventana)\' == \'sliders\'')"/>
+  <node pkg="caid_puente" exec="brazo_pro" name="brazo_pro" output="screen"
+        args="--modo puente" if="$(eval '\'$(var ventana)\' == \'pro\'')"/>
   <node pkg="caid_puente" exec="panel_brazo" name="panel_brazo" output="screen"
         if="$(eval '\'$(var ventana)\' == \'pad\'')"/>
 </launch>

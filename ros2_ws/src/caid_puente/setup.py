@@ -27,6 +27,8 @@ setup(
             'carga_manual = caid_puente.carga_manual:main',
             'panel_brazo = caid_puente.panel_brazo:main',
             'brazo_sliders = caid_puente.brazo_sliders:main',
+            'brazo_joystick = caid_puente.brazo_joystick:main',
+            'brazo_pro = caid_puente.brazo_pro:main',
         ],
     },
 )

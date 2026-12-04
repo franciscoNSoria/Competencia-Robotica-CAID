@@ -1,0 +1,28 @@
+<launch>
+  <!-- Brazo a mano: cámara + visión + ventana brazo_pro (directo a la S3, SIN puente).
+       No correr a la vez que puente_s3 ni el panel remoto: la S3 atiende a uno solo. -->
+  <arg name="fuente" default="http://192.168.0.50:81/stream"/>
+  <arg name="robot_ip" default="192.168.0.111"/>
+  <arg name="detector" default="yolo"/>
+  <arg name="ancho_punta" default="0.029"/>
+  <arg name="colores" default="$(find-pkg-share caid_vision)/config/colores.yaml"/>
+  <arg name="lente" default="$(find-pkg-share caid_vision)/config/lente_robot.yaml"/>
+
+  <node pkg="caid_vision" exec="camara_node" name="camara_node" output="screen">
+    <param name="fuente" value="$(var fuente)"/>
+    <param name="fps" value="15"/>
+    <param name="calibracion" value="$(var lente)"/>
+    <param name="ajustes_camara" value="$(var colores)"/>
+  </node>
+  <node pkg="caid_vision" exec="vision_node" name="vision_node" output="screen"
+        respawn="true" respawn_delay="2.0">
+    <param name="imagen_topic" value="/camera/image_raw/compressed"/>
+    <param name="colores" value="$(var colores)"/>
+    <param name="calibracion" value="$(var lente)"/>
+    <param name="fx" value="685.0"/>
+    <param name="ancho_punta" value="$(var ancho_punta)"/>
+    <param name="detector" value="$(var detector)"/>
+  </node>
+  <node pkg="caid_puente" exec="brazo_pro" name="brazo_pro" output="screen"
+        args="--modo directo --robot $(var robot_ip)"/>
+</launch>

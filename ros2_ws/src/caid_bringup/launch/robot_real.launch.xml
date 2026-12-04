@@ -23,6 +23,9 @@
   <arg name="celdas" default="false" description="true = explorador por grilla en vez del navegador por pasillos"/>
   <arg name="espera_carga" default="15.0"
        description="s quieto frente a un cubo antes de seguir (0 = hasta /carga/listo)"/>
+  <arg name="espera_entrega" default="10.0"
+       description="s quieto al entregar en el inicio (0.0 = hasta /carga/listo)"/>
+  <arg name="panel" default="false" description="true abre brazo_pro (botón SEGUIR y cámara)"/>
   <arg name="ancho_punta" default="0.029" description="m: base de la punta de las flechas"/>
   <arg name="colores" default="$(find-pkg-share caid_vision)/config/colores.yaml"/>
   <arg name="lente" default="$(find-pkg-share caid_vision)/config/lente_robot.yaml"/>
@@ -69,7 +72,11 @@
     <param name="vel_lineal" value="$(var vel_lineal)"/>
     <param name="mano" value="$(var mano)"/>
     <param name="volver" value="$(var volver)"/>
+    <param name="espera_entrega" value="$(var espera_entrega)"/>
   </node>
+
+  <node pkg="caid_puente" exec="brazo_pro" name="brazo_pro" output="screen"
+        args="--modo puente" if="$(var panel)"/>
 
   <!-- RViz: el recorrido, cada intersección con su decisión, el camino bueno (verde), los cubos -->
   <node pkg="rviz2" exec="rviz2" name="rviz2" output="log" if="$(var ver_rviz)"
