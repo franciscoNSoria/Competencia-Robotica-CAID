@@ -1,0 +1,59 @@
+<launch>
+  <!-- PRUEBA DEL BRAZO en el robot real: cámara + visión + puente + prueba_brazo + panel del brazo.
+       Con el robot mirando a un cubo:
+         ros2 topic pub -1 /robot/arrancar std_msgs/msg/Empty
+       avanza, frena frente al cubo (el frenado del navegador favorito) y espera. Con la ventana
+       del brazo (sliders, o el pad: 7/1 pinza, 8/2 codo, 9/3 hombro, 4/6 base, 5 reposo, Enter = OK).
+       Con el OK gira 180° y termina. Frenar en cualquier momento:
+         ros2 topic pub -1 /robot/parar std_msgs/msg/Empty
+       Cerrar antes el panel remoto (tools/remoto): la S3 atiende a uno solo. -->
+
+  <arg name="fuente" default="http://192.168.0.50:81/stream" description="stream de la ESP32-CAM"/>
+  <arg name="visor" default="true" description="ventana con lo que ve la cámara"/>
+  <arg name="detector" default="yolo" description="'yolo' o 'clasico'"/>
+  <arg name="robot_ip" default="" description="IP de la S3; vacío = la busca sola"/>
+  <arg name="color" default="" description="color del cubo; vacío = el más cercano"/>
+  <arg name="objetivo_cubo" default="0.11" description="m (sonar) donde quedar frenado"/>
+  <arg name="sentido_giro" default="izquierda" description="giro final: izquierda / derecha"/>
+  <arg name="ventana" default="sliders"
+       description="'sliders' (la roja: sliders + límites + pad + OK), 'pad' (la chica) o 'no'"/>
+  <arg name="ancho_punta" default="0.029" description="m: base de la punta de las flechas"/>
+  <arg name="colores" default="$(find-pkg-share caid_vision)/config/colores.yaml"/>
+  <arg name="lente" default="$(find-pkg-share caid_vision)/config/lente_robot.yaml"/>
+
+  <node pkg="caid_vision" exec="camara_node" name="camara_node" output="screen">
+    <param name="fuente" value="$(var fuente)"/>
+    <param name="fps" value="15"/>
+    <param name="calibracion" value="$(var lente)"/>
+    <param name="ajustes_camara" value="$(var colores)"/>
+  </node>
+
+  <node pkg="caid_vision" exec="vision_node" name="vision_node" output="screen"
+        respawn="true" respawn_delay="2.0">
+    <param name="imagen_topic" value="/camera/image_raw/compressed"/>
+    <param name="colores" value="$(var colores)"/>
+    <param name="calibracion" value="$(var lente)"/>
+    <param name="fx" value="685.0"/>
+    <param name="ancho_punta" value="$(var ancho_punta)"/>
+    <param name="detector" value="$(var detector)"/>
+  </node>
+
+  <node pkg="caid_vision" exec="visor" name="visor" output="screen" if="$(var visor)"/>
+
+  <node pkg="caid_puente" exec="puente_s3" name="puente_s3" output="screen">
+    <param from="$(find-pkg-share caid_puente)/config/puente.yaml"/>
+    <param name="robot_ip" value="$(var robot_ip)"/>
+    <param name="esperar_arranque" value="true"/>
+  </node>
+
+  <node pkg="caid_navigation" exec="prueba_brazo" name="prueba_brazo" output="screen">
+    <param name="color" value="$(var color)"/>
+    <param name="objetivo_cubo" value="$(var objetivo_cubo)"/>
+    <param name="sentido_giro" value="$(var sentido_giro)"/>
+  </node>
+
+  <node pkg="caid_puente" exec="brazo_sliders" name="brazo_sliders" output="screen"
+        args="--modo puente" if="$(eval '\'$(var ventana)\' == \'sliders\'')"/>
+  <node pkg="caid_puente" exec="panel_brazo" name="panel_brazo" output="screen"
+        if="$(eval '\'$(var ventana)\' == \'pad\'')"/>
+</launch>

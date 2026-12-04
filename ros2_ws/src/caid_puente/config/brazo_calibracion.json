@@ -1,0 +1,22 @@
+{
+  "base": {
+    "min": 0.0,
+    "max": 180.0,
+    "reposo": 80.0
+  },
+  "hombro": {
+    "min": 0.0,
+    "max": 105.0,
+    "reposo": 94.0
+  },
+  "codo": {
+    "min": 0.0,
+    "max": 200.0,
+    "reposo": 150.0
+  },
+  "pinza": {
+    "min": 0.0,
+    "max": 91.0,
+    "reposo": 58.0
+  }
+}

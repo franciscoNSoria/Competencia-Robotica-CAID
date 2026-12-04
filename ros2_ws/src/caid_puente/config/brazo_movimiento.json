@@ -1,0 +1,18 @@
+{
+  "base": {
+    "vel": 60.0,
+    "modo": "suave"
+  },
+  "hombro": {
+    "vel": 30.0,
+    "modo": "salto -"
+  },
+  "codo": {
+    "vel": 60.0,
+    "modo": "suave"
+  },
+  "pinza": {
+    "vel": 90.0,
+    "modo": "suave"
+  }
+}

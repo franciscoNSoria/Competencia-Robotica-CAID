@@ -32,6 +32,7 @@ setup(
             'navegador_pasillos = caid_navigation.pasillos_node:main',
             'cubo_simulado = caid_navigation.cubo_simulado:main',
             'carga_simulada = caid_navigation.carga_simulada:main',
+            'prueba_brazo = caid_navigation.prueba_brazo:main',
         ],
     },
 )

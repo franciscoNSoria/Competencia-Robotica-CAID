@@ -25,6 +25,8 @@ setup(
         'console_scripts': [
             'puente_s3 = caid_puente.puente_node:main',
             'carga_manual = caid_puente.carga_manual:main',
+            'panel_brazo = caid_puente.panel_brazo:main',
+            'brazo_sliders = caid_puente.brazo_sliders:main',
         ],
     },
 )

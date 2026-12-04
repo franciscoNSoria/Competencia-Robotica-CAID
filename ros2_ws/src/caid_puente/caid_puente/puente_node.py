@@ -11,6 +11,10 @@ Publica:
   <sonar>_topic (sensor_msgs/Range)    frente / izquierda / derecha, en m (inf = sin eco)
   /robot/estado (std_msgs/String)      JSON: conectado, ip, versión, rssi, tope, rtt, calibrado,
                                        habilitado
+  /robot/brazo (std_msgs/String, lo lee): comandos del brazo ("sv codo 120", "sv off",
+               "lim codo 10 190", "vel 90"; ver brazo.py) que se reenvían a la S3. El resto
+               (ruedas, cap, ota...) se rechaza. Los límites de cada
+               servo los sostiene el puente con brazo_json (como el sentido de las ruedas).
   /robot/arrancar, /robot/parar (std_msgs/Empty, los lee): con esperar_arranque=True el robot
                queda frenado al lanzar aunque la navegación pida moverse, hasta /robot/arrancar.
                /robot/parar lo vuelve a frenar (y espera otro /robot/arrancar).
@@ -34,6 +38,7 @@ import sys
 import threading
 import time
 
+from caid_puente.brazo import cargar_cal, comando_valido, hay_cal, leer_lim, SERVOS
 from caid_puente.protocolo import leer_linea, Mezclador, Odometria, PUERTO, RUEDAS, \
     sonar_a_metros
 from geometry_msgs.msg import Twist
@@ -81,6 +86,8 @@ class Puente(Node):
             'robot_ip': '',             # vacío = la busca por broadcast
             'cap': 100,                 # tope de potencia del robot (%); el firmware arranca en 60
             'ruedas_json': '~/caid/config/ruedas_calibracion.json',
+            # límites de los servos (los guarda el panel); '' = no tocar los de la S3
+            'brazo_json': '~/caid/config/brazo_calibracion.json',
             'timeout_cmd': 0.5,         # s sin cmd_vel -> 0
             'esperar_arranque': False,  # True: frenado hasta /robot/arrancar
             'cmd_vel_topic': '/cmd_vel',
@@ -114,6 +121,9 @@ class Puente(Node):
                                 g['t_arranque'], g['ganancia_izq'], g['ganancia_der'],
                                 tope=float(g['cap']), pwm_giro=g['pwm_giro'])
         self.pol = cargar_pol(g['ruedas_json'])
+        self.lim_brazo = {}               # {servo: (min, max)} a sostener en la S3
+        if g['brazo_json'] and hay_cal(g['brazo_json']):
+            self.lim_brazo = {n: (v[0], v[1]) for n, v in cargar_cal(g['brazo_json']).items()}
 
         self.pub_odom = self.create_publisher(Odometry, g['odom_topic'], 10)
         self.pub_sonar = {lado: self.create_publisher(Range, g[param + '_topic'], 10)
@@ -123,6 +133,7 @@ class Puente(Node):
         self.habilitado = not g['esperar_arranque']
         self.create_subscription(Empty, '/robot/arrancar', lambda _: self.habilitar(True), 10)
         self.create_subscription(Empty, '/robot/parar', lambda _: self.habilitar(False), 10)
+        self.create_subscription(String, '/robot/brazo', self.on_brazo, 10)
 
         self.lock = threading.Lock()
         self.cmd = (0.0, 0.0, 0.0)          # (v, w, hora)
@@ -214,6 +225,10 @@ class Puente(Node):
         for r in RUEDAS:
             if forzar or S.get('pol_' + r) != self.pol[r]:
                 self.enviar(f'pol {r.lower()} {self.pol[r]}', destino)
+        for n, (lo, hi) in self.lim_brazo.items():
+            a, b = S.get('lmin_' + n), S.get('lmax_' + n)
+            if forzar or a is None or b is None or abs(a - lo) > 0.06 or abs(b - hi) > 0.06:
+                self.enviar(f'lim {n} {lo:g} {hi:g}', destino)
         self.t_sync = ahora
 
     def tx(self):
@@ -248,6 +263,18 @@ class Puente(Node):
                 self.get_logger().info('ARRANCA: el robot obedece a la navegación')
             else:
                 self.get_logger().warn('PARADO: el robot queda frenado (/robot/arrancar sigue)')
+
+    def on_brazo(self, msg):
+        """Comando del brazo (panel_brazo, brazo_sliders): a la S3 tal cual, si es válido."""
+        texto = msg.data.strip()
+        if not comando_valido(texto):
+            self.get_logger().warn(f'/robot/brazo: no reenvío "{texto}" (solo sv / lim / vel)')
+            return
+        lim = leer_lim(texto)
+        if lim:             # límites nuevos: desde ahora el puente sostiene estos
+            self.lim_brazo[lim[0]] = (lim[1], lim[2])
+        if self.conectado():
+            self.enviar(texto)
 
     def on_cmd(self, msg):
         with self.lock:
@@ -288,7 +315,12 @@ class Puente(Node):
         e = {'conectado': self.conectado(), 'ip': self.addr[0] if self.addr else None,
              'version': self.version, 'rssi': self.S.get('rssi'), 'cap': self.S.get('cap'),
              'rtt_ms': self.rtt_ms, 'pct': self.ultimo_pct, 'calibrado': self.cfg['calibrado'],
-             'habilitado': self.habilitado}
+             'habilitado': self.habilitado,
+             'brazo': {'activos': self.S.get('activos'), 'vel': self.S.get('vel_servo'),
+                       'ms': self.S.get('ms'),
+                       'objetivo': {n: self.S.get('sv_' + n) for n in SERVOS},
+                       'lim': {n: [self.S.get('lmin_' + n), self.S.get('lmax_' + n)]
+                               for n in SERVOS}}}
         self.pub_estado.publish(String(data=json.dumps(e)))
 
     def frenar(self):
