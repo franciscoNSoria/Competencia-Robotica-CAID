@@ -106,6 +106,11 @@ class Pasillos(Node):
             'llegada_por_camino': True,
             'inercia_llegada': 0.30,    # s: avanzando, sigue de largo esto por la velocidad
             #                             (medido en 79 paradas: 0,30 s; a 0,2 m/s, 6,5 cm)
+            # En ese último tramo (el pasillo de la entrada), si algo ENFRENTE lo frena y le
+            # faltan esto o menos m: llegó (es el canasto, justo detrás del inicio). 4/12: se
+            # frenaba a 17 cm del inicio con el canasto a 25 cm, lo tomaba por un callejón, daba
+            # media vuelta y buscaba el canasto mirando para adentro. 0 = como antes
+            'llegada_frente_max': 0.60,
             # Canasto (3 franjas azul-verde-rojo, afuera de la salida): al llegar al inicio lo
             # busca con la cámara, va hasta quedar frente a su centro (mismo frenado que con los
             # cubos), entrega, retrocede lo mismo que avanzó y sale desde el inicio otra vez.
@@ -116,11 +121,22 @@ class Pasillos(Node):
             'canasto_tope_camara': 0.18,  # m (cámara): sin lecturas del sonar, corta acá
             'espera_canasto': 1.0,      # s quieto en el inicio mirando si aparece el canasto
             'vel_canasto': 0.12,        # m/s yendo al canasto
+            # 4/12: en el último tramo, si la cámara ve el canasto a esto o menos m, ya llegó:
+            # va hacia él como con el rojo (centrado, frena, entrega, retrocede). Con el verde
+            # frenaba por el sonar a 25 cm, ahí la cámara ya no lo ve entero y entregaba torcido.
+            # 0 = como antes. APAGADO (4/12 12:14): arrancaba a 38 cm del inicio dentro del
+            # pasillo, iba en diagonal, quedaba a 3 cm y al retroceder quedaba torcido y pegado
+            # a la pared: la salida siguiente chocó y desordenó la ida al rojo
+            'canasto_llegada': 0.0,
             'espera_entrega': 10.0,     # s quieto dejando el cubo (o hasta /carga/listo)
             # Interruptores (cada cosa nueva se prueba de a una)
             'volver': 'pila',           # 'pila' | 'odometria' | 'no'
-            'flecha_bocacalle': False,  # True: en una bocacalle lateral con paso libre adelante,
+            'flecha_bocacalle': True,   # True: en una bocacalle lateral con paso libre adelante,
             #                             la flecha vista se guarda para la intersección siguiente
+            # 4/12: ENCENDIDO. Yendo al azul, 3er cruce: ve de lejos la flecha IZQ de la pared del
+            # fondo, se abre una bocacalle a la izquierda antes y a veces dobla ahí (11:22, 12:45,
+            # 3/12 13:35) -> otro camino y la vuelta se pierde. En ~190 flechas usadas, esas son las
+            # ÚNICAS con el frente libre. False = favorito
             'anticipo_suave': False,    # True: el anticipo de giro aprende al 30 % (tope 25°) e
             #                             ignora las mediciones raras (giros que algo bloqueó)
             'rviz': True,               # publicar /nav/pasillos_rviz (RViz: lo que va anotando)
@@ -157,6 +173,11 @@ class Pasillos(Node):
             'k_peligro': 8.0,           # rad/s por metro dentro de la zona de peligro
             'w_max_avanzando': 1.0,     # rad/s, tope de las correcciones mientras avanza
             'tolerancia_giro_grados': 3.0,
+            # Después de un giro, si quedó a más de 6° del rumbo, un giro chico de corrección.
+            # 4/12: en 14 grabaciones lo EMPEORÓ 71 de 74 veces (6-12° -> 17-32° del otro lado:
+            # el giro chico arranca igual de fuerte y frena tarde) y lo tiraba contra la pared.
+            # False = no corrige: el control de pared endereza avanzando. True = favorito
+            'corregir_giro': True,      # 4/12 13:20: vuelto al favorito (sin corrección se perdió el rojo)
             # Con mucha potencia sigue girando por inercia: corta cuando le faltan estos grados
             'anticipo_giro_grados': 25.0,
             'tiempo_medir': 0.8,        # s quieto en la intersección antes de decidir
@@ -214,6 +235,8 @@ class Pasillos(Node):
             'retro_cerrado': 0.35,      # m: solo si ese costado está claramente cerrado
             'radio_junta': 0.5,         # m: volviendo, una parada a menos de esto de una
             #                             intersección anotada se reconoce como esa
+            'vuelta_sin_atras': True,   # 4/12: no reconoce una que lo haría dar media vuelta
+            #                             (era la del pasillo de al lado; False = favorito)
             'cubo_en_fondo': 12.0,      # s: en un fondo sin salida, cubo visto hace menos
             'perder_cubo': 1.5,         # s sin verlo: vuelve al pasillo
         }
@@ -557,6 +580,15 @@ class Pasillos(Node):
     def tick(self):
         e = self.estado
         if self.modo == 'VOLVER' and self.inicio and self.pose \
+                and e in ('AVANZAR', 'INTERSECCION') and self.canasto_al_llegar():
+            self.mover(0.0, 0.0)
+            self.get_logger().info(f'Último tramo: veo el canasto a {self.canasto[1]:.2f} m: '
+                                   f'llegué, voy a dejar el cubo {self.llevando}')
+            self.odo_canasto = self.odometro
+            self.volver_canasto = None
+            self.cambiar('IR_CANASTO')
+            return
+        if self.modo == 'VOLVER' and self.inicio and self.pose \
                 and e in ('AVANZAR', 'INTERSECCION') and self.llegue():
             self.mover(0.0, 0.0)
             self.volver_canasto = None
@@ -644,6 +676,14 @@ class Pasillos(Node):
         return self.rumbo_canasto is not None and self.pose is not None and \
             abs(ang_dif(self.rumbo_canasto, self.pose[2])) < math.radians(tolerancia_grados)
 
+    def canasto_al_llegar(self):
+        """Volviendo, en el último tramo del camino: la cámara ve el canasto cerca."""
+        c = self.cfg
+        return c['canasto_llegada'] > 0 and c['entregar_en_canasto'] \
+            and c['llegada_por_camino'] and c['volver'] == 'pila' and not self.desfase \
+            and not self.perdido and self.tramo_final is not None \
+            and self.canasto_visto() and self.canasto[1] <= c['canasto_llegada']
+
     def tick_buscar_canasto(self):
         """Quieto en el inicio hasta espera_canasto s: si ve el canasto va; si no, como antes."""
         self.mover(0.0, 0.0)
@@ -727,7 +767,14 @@ class Pasillos(Node):
             if self.tramo_final is None:
                 return False                  # faltan intersecciones del camino
             ref, largo = self.tramo_final
-            return self.odometro - ref >= largo - c['inercia_llegada'] * max(self.v_medida, 0.0)
+            falta = largo - (self.odometro - ref)
+            if self.estado == 'INTERSECCION' and self.parada_por == 'frente' \
+                    and falta <= c['llegada_frente_max']:
+                self.get_logger().info(f'Algo enfrente a {self.dist("frente") * 100:.0f} cm y '
+                                       f'faltaban {max(falta, 0) * 100:.0f} cm al inicio: '
+                                       'llegué (el canasto está acá)')
+                return True
+            return falta <= c['inercia_llegada'] * max(self.v_medida, 0.0)
         return math.dist(self.pose[:2], self.inicio) < c['radio_llegada']
 
     def tick_avanzar(self):
@@ -1042,7 +1089,8 @@ class Pasillos(Node):
         if hacia == 'atras':
             motivo = 'sin salida'
         self.giro_vision = None           # una flecha se usa una sola vez
-        self.votos.borrar()
+        if not self.conservar_votos:      # (bocacalle: la flecha queda para la de más adelante)
+            self.votos.borrar()
         self.ultima = hacia
         self.get_logger().info(
             f"Intersección: frente {dist['frente']:.2f} izq {dist['izquierda']:.2f} "
@@ -1057,7 +1105,8 @@ class Pasillos(Node):
         if self.cfg['volver'] == 'pila' and not self.desfase:
             k_act = round(ang_dif(self.pose[2], self.base) / (math.pi / 2)) % 4
             hacia, idx, conocida = paso_de_vuelta_pos(
-                self.juntas, self.j_idx, pos, k_act, paso, self.cfg['radio_junta'])
+                self.juntas, self.j_idx, pos, k_act, paso, self.cfg['radio_junta'],
+                self.cfg['vuelta_sin_atras'])
             if hacia is not None:
                 if conocida:
                     self.perdido = False      # reconoció el camino: vuelve la llegada exacta
@@ -1207,7 +1256,7 @@ class Pasillos(Node):
                                    f'-> {nuevo:.1f}°')
             c['anticipo_giro_grados'] = nuevo
         self.sentido_giro = None
-        if abs(err) > math.radians(6.0) and self.correcciones < 1:
+        if c['corregir_giro'] and abs(err) > math.radians(6.0) and self.correcciones < 1:
             self.correcciones += 1
             self.get_logger().info(f'Corrijo {math.degrees(err):+.0f}° de rumbo')
             self.cambiar('GIRAR')

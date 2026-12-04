@@ -441,7 +441,7 @@ def paso_de_vuelta(plan, i, paso):
     return None, False
 
 
-def paso_de_vuelta_pos(juntas, idx, pos, k_actual, paso, radio):
+def paso_de_vuelta_pos(juntas, idx, pos, k_actual, paso, radio, sin_atras=False):
     """
     Volviendo: qué hacer en una parada, reconociendo DÓNDE está en el camino de ida.
 
@@ -452,12 +452,16 @@ def paso_de_vuelta_pos(juntas, idx, pos, k_actual, paso, radio):
     Devuelve (hacia, nuevo_idx, reconocida). Si no reconoce ninguna: sigue derecho si se puede,
     la única salida si hay una sola; en una T, la salida que pide la próxima del camino si está
     libre (reconocida = 'orden'); y si no, (None, idx, False): que elija otro método.
+    sin_atras: no reconoce una intersección por la que tendría que salir dando media vuelta
+    (va en el mismo sentido que a la ida: es la del pasillo de al lado, detrás de una pared).
     """
     libres = [lado for lado in ('izquierda', 'frente', 'derecha') if paso.get(lado)]
     mejor, mejor_d = None, radio
     for j in range(min(idx, len(juntas) - 1), -1, -1):
         (x, y), k = juntas[j]
         d = math.hypot(pos[0] - x, pos[1] - y)
+        if sin_atras and k is not None and (k + 2 - k_actual) % 4 == 2:
+            continue
         if k is not None and d <= mejor_d:
             mejor, mejor_d = j, d
     if mejor is not None:

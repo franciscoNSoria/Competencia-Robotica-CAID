@@ -366,6 +366,20 @@ def test_paso_de_vuelta_pos_en_una_t_confia_en_el_orden_del_camino():
     assert paso_de_vuelta_pos(juntas, 0, (3.0, 3.0), 2, t, 0.5) == (None, 0, False)
 
 
+def test_paso_de_vuelta_pos_sin_atras_no_toma_la_del_pasillo_de_al_lado():
+    # 4/12, cubo azul: parada falsa en el pasillo de arriba, a 43 cm de la junta 3 (pasillo
+    # del medio, detrás de una pared). Llegó a ella con k=1 y ahora mira con k=1: daría ATRAS
+    juntas = [((1.16, 0.04), 0), ((1.11, 0.42), 1), ((1.82, 0.47), 0),
+              ((1.73, 1.40), 1), ((0.36, 1.50), 2), ((0.32, 2.12), 1)]
+    izq = {'izquierda': True, 'frente': False, 'derecha': False}
+    assert paso_de_vuelta_pos(juntas, 5, (2.07, 1.66), 1, izq, 0.5) == ('atras', 2, True)
+    assert paso_de_vuelta_pos(juntas, 5, (2.07, 1.66), 1, izq, 0.5, True) == \
+        ('izquierda', 5, False)
+    # y no se salta las que faltan: en la esquina de verdad reconoce la 5
+    assert paso_de_vuelta_pos(juntas, 5, (0.44, 2.02), 2, izq, 0.5, True) == \
+        ('izquierda', 4, True)
+
+
 def test_estima_cubo_mediana_y_encoders():
     e = EstimaCubo(0.15, 0.45, 3.0)
     assert e.falta(0.0, 0.0) is None                  # sin lecturas: no sabe
