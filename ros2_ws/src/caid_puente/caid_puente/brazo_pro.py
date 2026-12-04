@@ -3,6 +3,13 @@ Brazo completo en una ventana: sliders + joystick + cámara + botón de la actio
 
 Teclas: las de brazo_joystick (flechas, W A S D, +/-, R, Espacio), H y Enter = SEGUIR.
 
+PINZA (A cerrar, D abrir, la palanca o los botones): cada toque pasa a la siguiente de las
+posiciones POS_PINZA y, al llegar, SUELTA el servo para que no quede haciendo fuerza.
+Los sliders y el pad numérico no la sueltan solos.
+
+REPOSO (botón, R o 5): va a la posición de reposo y, al llegar, SUELTA los 4 servos para que
+no se calienten. Espacio, o mover algo antes de que termine, cancela el soltado.
+
 SUBIR HOMBRO (H): suelta el hombro un instante y lo reactiva con el destino en el reposo. Así
 el servo salta de una vez, con fuerza (moviéndolo de a poco no levanta el brazo).
 Con el hombro más abajo que el reposo, un toque de ↑ (o la palanca hacia arriba) hace eso
@@ -48,6 +55,12 @@ ANCHO_CAM, ALTO_CAM = 400, 300
 MUESTRA_S = 0.1               # grabando: una muestra cada tanto
 SUELTO_MS = 300               # SUBIR HOMBRO: cuánto queda suelto antes de reactivarlo
 VEL_IR = 20.0                 # grados/s para ir al comienzo antes de reproducir
+# posiciones de la pinza en grados, de cerrada a abierta (número más grande = más abierta)
+POS_PINZA = (12.0, 38.0, 65.0, 91.0)
+PINZA_ACTIVA_MS = 100         # entre activar la pinza y darle el destino (así no salta)
+PINZA_SUELTA_S = 0.5          # ya en el destino, cuánto espera antes de soltarla
+REPOSO_SUELTA_S = 1.0         # en el reposo, cuánto espera antes de soltar los 4 servos
+PINZA_PALANCA = 0.6           # cuánto hay que empujar la palanca (que no salte al mover el codo)
 ESPERAN = ('BRAZO', 'CARGAR', 'ENTREGAR')
 
 
@@ -82,6 +95,10 @@ class VentanaPro(VentanaJoystick):
         self.estado_nav = None
         self.t_pro = None
         self.subio = False            # este toque de ↑ ya hizo el salto al reposo
+        self.pinza_dest = None        # destino de la pinza mientras se mueve sola
+        self.pinza_llego = None       # desde cuándo está en el destino
+        self.pinza_toco = False       # este toque de A / D ya dio el paso
+        self.en_reposo = None         # [cuándo se pidió REPOSO, desde cuándo está ahí]
         super().__init__(raiz, nodo, enlace, ruta_cal, *args)
         raiz.title(f'Brazo PRO ({enlace.nombre})')
         for nombre, topic in (('debug', '/vision/debug/compressed'),
@@ -128,6 +145,10 @@ class VentanaPro(VentanaJoystick):
                                font=('DejaVu Sans Mono', 9))
         self.et_nav.pack()
         self._armar_palancas(col)
+        p = tk.Frame(col, bg=TARJETA)
+        p.pack(pady=(2, 0))
+        self._chico(p, 'CERRAR PINZA (A)', lambda: self._paso_pinza(-1))
+        self._chico(p, 'ABRIR PINZA (D)', lambda: self._paso_pinza(+1))
         self._armar_grabador(col)
 
     def _armar_palancas(self, col):
@@ -136,7 +157,7 @@ class VentanaPro(VentanaJoystick):
         self.palancas = []
         for j, titulo in enumerate(('flechas: base · hombro', 'WASD: pinza · codo')):
             g = tk.Frame(f, bg=TARJETA)
-            g.pack(side='left', padx=14)
+            g.pack(side='right', padx=14)      # base · hombro queda a la derecha
             tk.Label(g, text=titulo, fg=TEXTO, bg=TARJETA,
                      font=('DejaVu Sans Mono', 8)).pack()
             c = tk.Canvas(g, width=110, height=110, bg=TARJETA, highlightthickness=0)
@@ -171,6 +192,80 @@ class VentanaPro(VentanaJoystick):
             cx, cy = 55 + x / largo * 40, 55 + y / largo * 40
             c.coords(perilla, cx - 11, cy - 11, cx + 11, cy + 11)
 
+    # --- pinza por posiciones: se mueve a la siguiente y se suelta
+    def _paso_pinza(self, sentido):
+        """Paso de la pinza: +1 abre, -1 cierra."""
+        i = SERVOS.index('pinza')
+        edad = self.enlace.edad()
+        if self.repro or not self.sincronizado or edad is None or edad > 1.5:
+            self._avisar('PINZA: necesita la S3 conectada y nada reproduciéndose', ROJO)
+            return
+        # desde donde va (o adonde iba), la siguiente posición; en el extremo, repite esa
+        desde = self.pinza_dest if self.pinza_dest is not None else self.angulo[i].get()
+        quedan = [a for a in POS_PINZA if (a - desde) * sentido > 0.6]
+        if quedan:
+            destino = min(quedan) if sentido > 0 else max(quedan)
+        else:
+            destino = POS_PINZA[-1] if sentido > 0 else POS_PINZA[0]
+        self._cancelar_pinza()
+        self.pinza_dest = limitar(destino, *self.limites[i])
+        espera = 0 if self.activo[i].get() else PINZA_ACTIVA_MS
+        self.activo[i].set(True)
+        self._ids['pinza'] = self.raiz.after(espera, self._mover_pinza)
+        self._avisar(f'Pinza a {self.pinza_dest:.0f}°', VERDE)
+
+    def _mover_pinza(self):
+        del self._ids['pinza']
+        i = SERVOS.index('pinza')
+        self.angulo[i].set(self.pinza_dest)
+        self._movio(i)
+
+    def _cancelar_pinza(self):
+        if 'pinza' in self._ids:
+            self.raiz.after_cancel(self._ids.pop('pinza'))
+        self.pinza_dest = self.pinza_llego = None
+
+    def _vigilar_pinza(self, ahora):
+        """Llegó (aunque el cubo no la deje cerrar del todo): soltarla."""
+        i = SERVOS.index('pinza')
+        if self.pinza_dest is None or 'pinza' in self._ids:
+            return
+        if abs(self.pos[i] - self.pinza_dest) > 0.1:
+            self.pinza_llego = None
+        elif self.pinza_llego is None:
+            self.pinza_llego = ahora
+        elif ahora - self.pinza_llego >= PINZA_SUELTA_S:
+            self.activo[i].set(False)
+            self._avisar(f'Pinza en {self.pinza_dest:.0f}°: servo suelto', VERDE)
+            self.pinza_dest = self.pinza_llego = None
+
+    # --- reposo: ir y soltar todo
+    def _ir_a_reposo(self):
+        self._cancelar_subida()
+        self._cancelar_pinza()
+        if 'reposo' in self._ids:
+            self.raiz.after_cancel(self._ids.pop('reposo'))
+        super()._ir_a_reposo()
+        self.en_reposo = [time.monotonic(), None]
+        self._avisar('REPOSO: al llegar se sueltan los 4 servos (Espacio cancela)')
+
+    def _vigilar_reposo(self, ahora):
+        if self.en_reposo is None or ahora - self.en_reposo[0] < 1.2:     # la base sale al 1 s
+            return
+        edad = self.enlace.edad()
+        # base, hombro y codo; si algo los movió o los soltó, no se suelta nada solo
+        if self.repro or edad is None or edad > 1.5 or any(
+                not self.activo[i].get() or abs(self.angulo[i].get() - self._reposo(i)) > 0.6
+                for i in range(3)):
+            self.en_reposo = None
+        elif any(abs(self.pos[i] - self.angulo[i].get()) > 0.1 for i in range(3)):
+            self.en_reposo[1] = None
+        elif self.en_reposo[1] is None:
+            self.en_reposo[1] = ahora
+        elif ahora - self.en_reposo[1] >= REPOSO_SUELTA_S:
+            self._activos(False)
+            self._avisar('En reposo: los 4 servos sueltos', VERDE)
+
     # --- subir el hombro con fuerza: soltar y reactivar en el reposo
     def _subir_hombro(self):
         i = SERVOS.index('hombro')
@@ -196,6 +291,13 @@ class VentanaPro(VentanaJoystick):
     def _empuje(self):
         """↑ con el hombro más abajo que el reposo: un solo salto al reposo por toque."""
         empuje = super()._empuje()
+        p = SERVOS.index('pinza')
+        if abs(empuje[p]) < PINZA_PALANCA:
+            self.pinza_toco = False
+        elif not self.pinza_toco:
+            self.pinza_toco = True
+            self._paso_pinza(1 if empuje[p] > 0 else -1)
+        empuje[p] = 0.0                       # la pinza no se mueve de a poco
         i = SERVOS.index('hombro')
         if empuje[i] <= 0:
             self.subio = False
@@ -216,6 +318,8 @@ class VentanaPro(VentanaJoystick):
 
     def _activos(self, si):
         self._cancelar_subida()
+        self._cancelar_pinza()
+        self.en_reposo = None
         super()._activos(si)
 
     def _tecla(self, ev):
@@ -223,6 +327,7 @@ class VentanaPro(VentanaJoystick):
             self._subir_hombro()
             return 'break'
         if ev.keysym == 'space':
+            self.en_reposo = None
             self._cancelar_subida()
         return super()._tecla(ev)
 
@@ -359,10 +464,13 @@ class VentanaPro(VentanaJoystick):
         if not i or self.grabando:
             self._avisar('Elegí una acción de la lista (y no estés grabando)', ROJO)
             return
-        if not self.sincronizado or not all(v.get() for v in self.activo):
+        # la pinza suele estar suelta: reproducir la activa
+        if not self.sincronizado or not all(v.get() for v in self.activo[:3]):
             self._avisar('Para reproducir: S3 conectada y los 4 servos activos', ROJO)
             return
         self._frenar()
+        self._cancelar_pinza()
+        self.activo[SERVOS.index('pinza')].set(True)
         nombre = list(self.acciones)[i[0]]
         self.repro = {'nombre': nombre, 'm': self.acciones[nombre], 't0': None,
                       'meta': [a.get() for a in self.angulo]}
@@ -370,6 +478,12 @@ class VentanaPro(VentanaJoystick):
 
     def _frenar(self):
         super()._frenar()
+        if self.pinza_dest is not None:       # queda donde va y después se suelta
+            i = SERVOS.index('pinza')
+            if 'pinza' in self._ids:
+                self.raiz.after_cancel(self._ids.pop('pinza'))
+            self.pinza_dest = round(self.pos[i], 1)
+            self.angulo[i].set(self.pinza_dest)
         if self.repro:
             self.repro = None
             for i in range(4):
@@ -411,6 +525,7 @@ class VentanaPro(VentanaJoystick):
             self._valor(i)
         if t >= r['m'][-1][0]:
             self.repro = None
+            self.pinza_dest = limitar(actual[4], *self.limites[3])     # y soltarla
             self._avisar(f'Terminó "{r["nombre"]}"', VERDE)
 
     def _tarea(self):
@@ -423,6 +538,8 @@ class VentanaPro(VentanaJoystick):
             self._paso_repro(dt)
         if self.grabando and ahora - self.grabando[0] - self.grabando[1][-1][0] >= MUESTRA_S:
             self.grabando[1].append(self._muestra(ahora - self.grabando[0]))
+        self._vigilar_pinza(ahora)
+        self._vigilar_reposo(ahora)
         self._mostrar_camara()
         super()._tarea()
 

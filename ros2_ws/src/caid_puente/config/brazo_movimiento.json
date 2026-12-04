@@ -5,7 +5,7 @@
   },
   "hombro": {
     "vel": 30.0,
-    "modo": "salto -"
+    "modo": "salto +"
   },
   "codo": {
     "vel": 60.0,
