@@ -121,6 +121,10 @@ class Pasillos(Node):
             'canasto_tope_camara': 0.18,  # m (cámara): sin lecturas del sonar, corta acá
             'espera_canasto': 1.0,      # s quieto en el inicio mirando si aparece el canasto
             'vel_canasto': 0.12,        # m/s yendo al canasto
+            # 4/12 15:28: con el azul la cámara no vio el canasto y entregó a 36 cm. Si no lo ve
+            # pero el sonar marca algo enfrente a esto o menos m, va derecho y frena con el
+            # sonar. 0 = como antes (entrega donde está)
+            'canasto_por_sonar': 0.60,
             # 4/12: en el último tramo, si la cámara ve el canasto a esto o menos m, ya llegó:
             # va hacia él como con el rojo (centrado, frena, entrega, retrocede). Con el verde
             # frenaba por el sonar a 25 cm, ahí la cámara ya no lo ve entero y entregaba torcido.
@@ -693,6 +697,16 @@ class Pasillos(Node):
             self.odo_canasto = self.odometro
             self.cambiar('IR_CANASTO')
         elif time.time() - self.t_estado >= self.cfg['espera_canasto']:
+            frente = self.dist('frente')
+            if frente <= self.cfg['canasto_por_sonar']:
+                # la cámara no lo ve (¿el brazo la tapa?) pero hay algo enfrente: es el canasto,
+                # va derecho y frena con el sonar como con los cubos
+                self.get_logger().info(f'No veo el canasto pero hay algo enfrente a '
+                                       f'{frente * 100:.0f} cm: voy derecho hasta él')
+                self.rumbo_canasto = self.pose[2]
+                self.odo_canasto = self.odometro
+                self.cambiar('IR_CANASTO')
+                return
             self.get_logger().info('No veo el canasto: entrego acá')
             self.entregar_aca()
 

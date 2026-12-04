@@ -30,7 +30,7 @@ import time
 import tkinter as tk
 
 from caid_puente.brazo import CAL_RUTA, limitar, SERVOS
-from caid_puente.brazo_joystick import VentanaJoystick
+from caid_puente.brazo_joystick import SIGNO_HORIZONTAL, VentanaJoystick
 from caid_puente.brazo_sliders import APAGADO, EnlaceDirecto, EnlacePuente, hay_puente, ROJO, \
     TARJETA, TEXTO, VERDE
 import cv2
@@ -165,7 +165,7 @@ class VentanaPro(VentanaJoystick):
     def _dibujar(self, empuje):                  # palancas de 110 px (las otras son de 170)
         for (c, perilla), ejes in zip(self.palancas, (('base', 'hombro', 1),
                                                       ('pinza', 'codo', 1))):
-            x = empuje[SERVOS.index(ejes[0])]
+            x = empuje[SERVOS.index(ejes[0])] * SIGNO_HORIZONTAL[ejes[0]]
             y = -empuje[SERVOS.index(ejes[1])] * ejes[2]
             largo = max(1.0, (x * x + y * y) ** 0.5)
             cx, cy = 55 + x / largo * 40, 55 + y / largo * 40

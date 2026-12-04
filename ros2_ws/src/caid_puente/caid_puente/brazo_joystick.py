@@ -30,13 +30,16 @@ from rclpy.node import Node
 from rclpy.utilities import remove_ros_args
 
 # tecla -> (servo, sentido). Hombro en este robot: número más GRANDE = brazo ARRIBA.
-EJES = {'left': ('base', -1), 'right': ('base', +1),
+# Base: 4/12 estaba al revés en el robot (← giraba a la derecha): número más GRANDE = izquierda.
+EJES = {'left': ('base', +1), 'right': ('base', -1),
         'up': ('hombro', +1), 'down': ('hombro', -1),
         'a': ('pinza', -1), 'd': ('pinza', +1),
         'w': ('codo', +1), 's': ('codo', -1)}
 # palanca: (título, servo horizontal, servo vertical, signo vertical al empujar hacia arriba)
 PALANCAS = (('FLECHAS\nbase  ·  hombro', 'base', 'hombro', +1),
             ('W A S D\npinza  ·  codo', 'pinza', 'codo', +1))
+# palanca horizontal: signo al empujar hacia la derecha (la base, como las flechas)
+SIGNO_HORIZONTAL = {'base': -1, 'pinza': +1}
 VELOCIDADES = (10.0, 20.0, 40.0, 60.0, 90.0)      # grados/s
 LADO, RADIO = 170, 62
 ZONA_MUERTA = 0.15
@@ -175,14 +178,14 @@ class VentanaJoystick(Ventana):
         for j, (_, horizontal, vertical, signo) in enumerate(PALANCAS):
             x, y = self.raton[j]
             if abs(x) > ZONA_MUERTA:
-                e[SERVOS.index(horizontal)] += x
+                e[SERVOS.index(horizontal)] += x * SIGNO_HORIZONTAL[horizontal]
             if abs(y) > ZONA_MUERTA:
                 e[SERVOS.index(vertical)] += -y * signo     # y de la pantalla crece hacia abajo
         return [limitar(v, -1.0, 1.0) for v in e]
 
     def _dibujar(self, empuje):
         for (c, perilla), (_, horizontal, vertical, signo) in zip(self.palancas, PALANCAS):
-            x = empuje[SERVOS.index(horizontal)]
+            x = empuje[SERVOS.index(horizontal)] * SIGNO_HORIZONTAL[horizontal]
             y = -empuje[SERVOS.index(vertical)] * signo
             largo = max(1.0, (x * x + y * y) ** 0.5)
             cx = LADO / 2 + x / largo * RADIO
