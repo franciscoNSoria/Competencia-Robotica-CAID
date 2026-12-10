@@ -141,6 +141,13 @@ class Pasillos(Node):
             # fondo, se abre una bocacalle a la izquierda antes y a veces dobla ahí (11:22, 12:45,
             # 3/12 13:35) -> otro camino y la vuelta se pierde. En ~190 flechas usadas, esas son las
             # ÚNICAS con el frente libre. False = favorito
+            # 10/12 (y 4/12 15:28, 4/12 13:01): yendo al azul, pasada la bocacalle roza la pared
+            # izquierda (5-7 cm), se tuerce ~60° a la derecha, el sonar derecho ve en diagonal
+            # una abertura que no hay y frena 25 cm antes del cruce bueno; sin ninguna salida lo
+            # tomaba por fondo sin salida y se volvía. Si frenó por un costado, no hay ninguna
+            # salida y adelante quedan esto o más m, no era un cruce: sigue derecho (la flecha
+            # vista queda para el cruce de adelante). 0 = como antes
+            'abertura_falsa_frente': 0.30,
             'anticipo_suave': False,    # True: el anticipo de giro aprende al 30 % (tope 25°) e
             #                             ignora las mediciones raras (giros que algo bloqueó)
             'rviz': True,               # publicar /nav/pasillos_rviz (RViz: lo que va anotando)
@@ -1053,6 +1060,17 @@ class Pasillos(Node):
                                    f'retrocedo y giro a la {lado} a buscarlo')
             self.rumbo_obj = rumbo_objetivo(self.base, self.pose[2], lado)
             self.cambiar('RETRO_GIRO')      # atrás un poco: el cubo queda cerca, no lo roza
+            return
+        falsa = c['abertura_falsa_frente']
+        if not any(paso.values()) and self.parada_por == 'lado' \
+                and falsa > 0 and dist['frente'] >= falsa:
+            self.get_logger().info(
+                f'Frené por la {self.lado_abertura} pero no hay salida (frente '
+                f"{dist['frente']:.2f} izq {dist['izquierda']:.2f} der {dist['derecha']:.2f} m): "
+                'era una abertura falsa, sigo derecho hasta el cruce')
+            self.conservar_votos = True     # la flecha que vio es del cruce de adelante
+            self.rumbo_obj = rumbo_objetivo(self.base, self.pose[2], 'frente')
+            self.cambiar('AVANZAR')
             return
         evitada = [lado for lado in LADOS if paso[lado] and self.entrada and c['radio_entrada']
                    > 0 and va_a_la_entrada(

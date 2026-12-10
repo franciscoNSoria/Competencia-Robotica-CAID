@@ -26,6 +26,8 @@
   <arg name="espera_entrega" default="10.0"
        description="s quieto al entregar en el inicio (0.0 = hasta /carga/listo)"/>
   <arg name="panel" default="false" description="true abre brazo_pro (botón SEGUIR y cámara)"/>
+  <arg name="brazo_auto" default="false"
+       description="true: brazo_pro con AGARRE AUTOMÁTICO encendido (poses agarre / entrega)"/>
   <arg name="ancho_punta" default="0.029" description="m: base de la punta de las flechas"/>
   <arg name="colores" default="$(find-pkg-share caid_vision)/config/colores.yaml"/>
   <arg name="lente" default="$(find-pkg-share caid_vision)/config/lente_robot.yaml"/>
@@ -76,7 +78,7 @@
   </node>
 
   <node pkg="caid_puente" exec="brazo_pro" name="brazo_pro" output="screen"
-        args="--modo puente" if="$(var panel)"/>
+        args="--modo puente --auto $(var brazo_auto)" if="$(var panel)"/>
 
   <!-- RViz: el recorrido, cada intersección con su decisión, el camino bueno (verde), los cubos -->
   <node pkg="rviz2" exec="rviz2" name="rviz2" output="log" if="$(var ver_rviz)"
